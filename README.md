@@ -113,7 +113,7 @@ Oluşan `<karakter>.controller`'a sağ tık ▸ **BoneToPix ▸ Create Character
 - **`TopDownController2D`** (top-down/izometrik): WASD/oklar/stick 8 yön, Shift = yürü (walk klibi varsa),
   J / sol tık = saldırı (attack klibi varsa, biterken hareket kilitli), yerçekimi 0, ayakta küçük çember collider.
   İzometrik için `verticalSpeedScale` ≈ 0.5–0.7.
-- **Gölge:** top-down'da `BoneToPixSpriteShadow` — karakterin kendi silüeti, ayaklardan yere yatırılmış (animasyonu ve flipX'i takip eder; `angle`, `length`, `opacity`). Yandan görünümde yumuşak `BoneToPixBlobShadow`.
+- **Gölge:** top-down'da `BoneToPixSpriteShadow` — karakterin kendi silüeti, ayaklardan yere yatırılmış (animasyonu ve flipX'i takip eder; `angle`, `length`, `opacity`; `followLight` bir ışık/güneş objesi verilirse gölge ondan uzağa düşer, seçiliyken sahnede sarı okla yönü görünür). Yandan görünümde yumuşak `BoneToPixBlobShadow`.
 - **`PlayerController2D`** (yandan): A/D koş, Space zıpla, J saldır; havadayken jump/fall klipleri varsa onları oynatır.
 
 ## Örnek `bonetopix.toml`
