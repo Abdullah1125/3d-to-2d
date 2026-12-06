@@ -1,0 +1,444 @@
+"""BoneToPix Blender add-on: 3D animations -> pixel-art sprite sheets, one click.
+
+Sidebar (N) > BoneToPix. Settings live on the scene and can be saved as a
+bonetopix.toml so the same bake runs headless from the CLI / Unity.
+"""
+
+bl_info = {
+    "name": "BoneToPix",
+    "author": "BoneToPix",
+    "version": (0, 1, 0),
+    "blender": (4, 2, 0),
+    "location": "View3D > Sidebar > BoneToPix",
+    "description": "Bake 3D animations into pixel-art sprite sheets for Unity",
+    "category": "Animation",
+}
+
+import sys
+import tempfile
+from pathlib import Path
+
+import bpy
+from bpy.props import (BoolProperty, CollectionProperty, EnumProperty, FloatProperty, IntProperty,
+                       PointerProperty, StringProperty)
+
+
+def _core():
+    """Import the core package: vendored inside the add-on zip, or from the repo in dev mode."""
+    try:
+        from . import bonetopix  # type: ignore  # vendored by tools/build_addon.py
+        return bonetopix
+    except ImportError:
+        repo = Path(__file__).resolve().parents[2]
+        if (repo / "bonetopix").is_dir() and str(repo) not in sys.path:
+            sys.path.insert(0, str(repo))
+        import bonetopix
+        return bonetopix
+
+
+# ---------------------------------------------------------------- properties
+
+
+class BTP_Anim(bpy.types.PropertyGroup):
+    enabled: BoolProperty(name="", default=True)
+    action: StringProperty(name="Action")
+    clip: StringProperty(name="Clip name", description="Unity clip name (empty = action name)")
+    loop: BoolProperty(name="Loop", default=True)
+    fps: FloatProperty(name="FPS", default=12.0, min=1.0, max=60.0)
+    frame_step: IntProperty(name="Step", default=2, min=1, max=12,
+                            description="Render every Nth frame (2 = animate on twos)")
+
+
+class BTP_Dir(bpy.types.PropertyGroup):
+    name: StringProperty(name="Name", default="right")
+    yaw: FloatProperty(name="Yaw", default=-90.0, description="Camera yaw in degrees. 0 = front view (Numpad 1)")
+
+
+class BTP_Settings(bpy.types.PropertyGroup):
+    name: StringProperty(name="Name", default="character")
+    target: PointerProperty(name="Rig", type=bpy.types.Object, description="Object that plays the actions")
+    output_dir: StringProperty(name="Output", default="//bonetopix_build", subtype="DIR_PATH")
+    unity_dir: StringProperty(name="Unity folder", default="", subtype="DIR_PATH",
+                              description="A folder inside your Unity project's Assets (optional)")
+    engine: EnumProperty(name="Engine", items=[("BLENDER_EEVEE", "EEVEE", ""), ("CYCLES", "Cycles", ""),
+                                               ("BLENDER_WORKBENCH", "Workbench", "")], default="BLENDER_EEVEE")
+    samples: IntProperty(name="Samples", default=16, min=1, max=1024)
+    pixels_per_unit: FloatProperty(name="Pixels / meter", default=32.0, min=1.0)
+    supersample: IntProperty(name="Supersample", default=8, min=1, max=16)
+    elevation: FloatProperty(name="Elevation", default=0.0, min=-89.0, max=89.0)
+    margin: IntProperty(name="Margin", default=2, min=0, max=64)
+    downscale: EnumProperty(name="Downscale", items=[("mode", "Mode (crisp)", ""), ("average", "Average", ""),
+                                                     ("nearest", "Nearest", "")], default="mode")
+    palette: StringProperty(name="Palette file", default="", subtype="FILE_PATH",
+                            description=".hex/.gpl/.png palette. Empty = auto-extract")
+    palette_size: IntProperty(name="Auto colours", default=24, min=2, max=256)
+    outline: EnumProperty(name="Outline", items=[("outer", "Outer", ""), ("inner", "Inner", ""), ("none", "None", "")])
+    outline_color: StringProperty(name="Outline colour", default="auto", description='"auto" or #rrggbb')
+    remove_orphans: IntProperty(name="Remove islands ≤", default=1, min=0, max=32)
+    normal_map: BoolProperty(name="Normal maps", default=True)
+    animations: CollectionProperty(type=BTP_Anim)
+    anim_index: IntProperty()
+    directions: CollectionProperty(type=BTP_Dir)
+    dir_index: IntProperty()
+
+
+def _abs(p: str) -> str:
+    return bpy.path.abspath(p) if p else ""
+
+
+def settings_to_dict(s: BTP_Settings) -> dict:
+    anims = [{"action": a.action, "name": a.clip or "", "loop": a.loop, "fps": a.fps, "frame_step": a.frame_step}
+             for a in s.animations if a.enabled and a.action]
+    dirs = [{"name": d.name, "yaw": d.yaw} for d in s.directions] or [{"name": "right", "yaw": -90.0}]
+    return {
+        "project": {"name": s.name, "blend_file": bpy.data.filepath or "unsaved.blend"},
+        "blender": {"engine": s.engine, "samples": s.samples, "target": s.target.name if s.target else ""},
+        "camera": {"pixels_per_unit": s.pixels_per_unit, "supersample": s.supersample, "elevation": s.elevation,
+                   "margin": s.margin, "directions": dirs},
+        "pixel": {"downscale": s.downscale, "palette": _abs(s.palette) or "auto", "palette_size": s.palette_size,
+                  "outline": s.outline, "outline_color": s.outline_color, "remove_orphans": s.remove_orphans,
+                  "normal_map": s.normal_map},
+        "export": {"output_dir": _abs(s.output_dir), "unity_dir": _abs(s.unity_dir)},
+        "animations": anims,
+    }
+
+
+def settings_to_config(s: BTP_Settings, allow_no_anims: bool = False):
+    core = _core()
+    from importlib import import_module
+    C = import_module(core.__name__ + ".config")
+    base = Path(bpy.data.filepath).parent if bpy.data.filepath else Path(tempfile.gettempdir())
+    d = settings_to_dict(s)
+    if allow_no_anims and not d["animations"]:
+        d["animations"] = [{"action": "__preview__"}]
+    return C.from_dict(d, base_dir=base)
+
+
+def _toml_value(v) -> str:
+    if isinstance(v, bool):
+        return "true" if v else "false"
+    if isinstance(v, (int, float)):
+        return repr(v)
+    if isinstance(v, str):
+        return '"' + v.replace("\\", "\\\\").replace('"', '\\"') + '"'
+    if isinstance(v, list):
+        return "[" + ", ".join(_toml_value(x) for x in v) + "]"
+    if isinstance(v, dict):
+        return "{ " + ", ".join(f"{k} = {_toml_value(x)}" for k, x in v.items()) + " }"
+    raise TypeError(v)
+
+
+def dict_to_toml(d: dict) -> str:
+    lines = []
+    for sec in ("project", "blender", "camera", "pixel", "export"):
+        lines.append(f"[{sec}]")
+        lines += [f"{k} = {_toml_value(v)}" for k, v in d[sec].items()]
+        lines.append("")
+    for a in d["animations"]:
+        lines.append("[[animations]]")
+        lines += [f"{k} = {_toml_value(v)}" for k, v in a.items() if v != ""]
+        lines.append("")
+    return "\n".join(lines)
+
+
+# ---------------------------------------------------------------- operators
+
+
+class BTP_OT_sync_actions(bpy.types.Operator):
+    bl_idname = "bonetopix.sync_actions"
+    bl_label = "Sync Actions"
+    bl_description = "Add every action in the file to the list (keeps existing settings)"
+
+    def execute(self, context):
+        s = context.scene.bonetopix
+        have = {a.action for a in s.animations}
+        for act in sorted(bpy.data.actions, key=lambda a: a.name):
+            if act.name not in have:
+                it = s.animations.add()
+                it.action = act.name
+        for i in reversed(range(len(s.animations))):
+            if s.animations[i].action not in bpy.data.actions:
+                s.animations.remove(i)
+        if not s.directions:
+            d = s.directions.add()
+            d.name, d.yaw = "right", -90.0
+        if s.target is None:
+            arms = [o for o in context.scene.objects if o.type == "ARMATURE"]
+            if arms:
+                s.target = arms[0]
+        return {"FINISHED"}
+
+
+class BTP_OT_dir_add(bpy.types.Operator):
+    bl_idname = "bonetopix.dir_add"
+    bl_label = "Add Direction"
+    preset: EnumProperty(items=[("ONE", "Add one", ""), ("FOUR", "4 directions", ""), ("EIGHT", "8 directions", "")])
+
+    def execute(self, context):
+        s = context.scene.bonetopix
+        if self.preset == "ONE":
+            d = s.directions.add()
+            d.name, d.yaw = f"dir{len(s.directions)}", 0.0
+            return {"FINISHED"}
+        s.directions.clear()
+        names = ["s", "se", "e", "ne", "n", "nw", "w", "sw"]
+        step = 2 if self.preset == "FOUR" else 1
+        for i in range(0, 8, step):
+            d = s.directions.add()
+            d.name, d.yaw = names[i], -45.0 * i
+        return {"FINISHED"}
+
+
+class BTP_OT_dir_remove(bpy.types.Operator):
+    bl_idname = "bonetopix.dir_remove"
+    bl_label = "Remove Direction"
+
+    def execute(self, context):
+        s = context.scene.bonetopix
+        if s.directions:
+            s.directions.remove(s.dir_index)
+            s.dir_index = max(0, s.dir_index - 1)
+        return {"FINISHED"}
+
+
+class BTP_OT_save_toml(bpy.types.Operator):
+    bl_idname = "bonetopix.save_toml"
+    bl_label = "Save bonetopix.toml"
+    bl_description = "Write these settings next to the .blend for headless/CLI/Unity builds"
+
+    def execute(self, context):
+        if not bpy.data.filepath:
+            self.report({"ERROR"}, "Save the .blend first")
+            return {"CANCELLED"}
+        d = settings_to_dict(context.scene.bonetopix)
+        blend = Path(bpy.data.filepath)
+        d["project"]["blend_file"] = blend.name
+        path = blend.parent / "bonetopix.toml"
+        path.write_text(dict_to_toml(d), encoding="utf-8")
+        self.report({"INFO"}, f"Wrote {path}")
+        return {"FINISHED"}
+
+
+class BTP_OT_bake(bpy.types.Operator):
+    bl_idname = "bonetopix.bake"
+    bl_label = "Bake Sprites"
+    bl_description = "Render all enabled actions, pixelize, pack sheets and copy to Unity"
+
+    render_only: BoolProperty(default=False)
+
+    def execute(self, context):
+        try:
+            cfg = settings_to_config(context.scene.bonetopix)
+        except Exception as e:
+            self.report({"ERROR"}, str(e))
+            return {"CANCELLED"}
+        core = _core()
+        from importlib import import_module
+        render = import_module(core.__name__ + ".blender.render")
+        process = import_module(core.__name__ + ".process")
+        wm = context.window_manager
+        wm.progress_begin(0, 100)
+
+        def prog(done, total, msg):
+            wm.progress_update(int(100 * done / max(total, 1)))
+            print(f"BoneToPix [{done}/{total}] {msg}")
+
+        try:
+            render.render_all(cfg, progress=prog)
+            if not self.render_only:
+                logs = []
+                process.process(cfg, log=logs.append)
+                dst = process.export_to_unity(cfg, log=logs.append)
+                print("\n".join(logs))
+                self.report({"INFO"}, f"BoneToPix: done -> {dst or cfg.sprites_dir}")
+        except Exception as e:
+            import traceback
+            traceback.print_exc()
+            self.report({"ERROR"}, f"BoneToPix: {e}")
+            return {"CANCELLED"}
+        finally:
+            wm.progress_end()
+        return {"FINISHED"}
+
+
+class BTP_OT_preview(bpy.types.Operator):
+    bl_idname = "bonetopix.preview"
+    bl_label = "Preview Current Frame"
+    bl_description = "Render the current frame for the selected direction and show the pixelized result"
+
+    def execute(self, context):
+        s = context.scene.bonetopix
+        core = _core()
+        from importlib import import_module
+        render = import_module(core.__name__ + ".blender.render")
+        px = import_module(core.__name__ + ".pixelize")
+        pal = import_module(core.__name__ + ".palette")
+        io = import_module(core.__name__ + ".imageio")
+        try:
+            cfg = settings_to_config(s, allow_no_anims=True)
+        except Exception as e:
+            self.report({"ERROR"}, str(e))
+            return {"CANCELLED"}
+        scene = context.scene
+        d = cfg.camera.directions[min(s.dir_index, len(cfg.camera.directions) - 1)]
+        tmp = Path(tempfile.gettempdir()) / "bonetopix_preview.png"
+        with render.preserved_scene(scene):
+            target = render.get_target(cfg, scene)
+            anchor = target.matrix_world.translation.copy()
+            # Frame only the current pose so the preview is fast.
+            w, h, pvx, pvy = _preview_layout(render, cfg, scene, anchor)
+            render.configure_render(scene, cfg, w, h)
+            cam = render.make_camera(scene)
+            render.place_camera(cam, d, cfg, anchor, w, h, (pvx, pvy))
+            render.render_file(scene, tmp)
+        hi = io.load_rgba(tmp)
+        p = cfg.pixel
+        if p.palette == "auto":
+            low = px.downscale_average(hi, cfg.camera.supersample)
+            palette = pal.extract_palette(low[low[..., 3] > 0.99][:, :3], p.palette_size)
+        else:
+            palette = pal.load_palette(p.palette)
+        out = px.pixelize(hi, cfg.camera.supersample, palette=palette, method=p.downscale,
+                          alpha_threshold=p.alpha_threshold, outline=p.outline, outline_color=p.outline_color,
+                          orphans=p.remove_orphans, do_despeckle=p.despeckle)
+        img = bpy.data.images.get("BoneToPix Preview")
+        if img is None or tuple(img.size) != (out.shape[1], out.shape[0]):
+            if img is not None:
+                bpy.data.images.remove(img)
+            img = bpy.data.images.new("BoneToPix Preview", out.shape[1], out.shape[0], alpha=True)
+        img.colorspace_settings.name = "Non-Color"  # show exact palette values
+        img.pixels.foreach_set(out[::-1].ravel())
+        img.update()
+        for area in context.screen.areas:
+            if area.type == "IMAGE_EDITOR":
+                area.spaces.active.image = img
+                break
+        self.report({"INFO"}, f"Preview {out.shape[1]}x{out.shape[0]} px, {len(palette)} colours "
+                              "(open an Image Editor to see 'BoneToPix Preview')")
+        return {"FINISHED"}
+
+
+def _preview_layout(render, cfg, scene, anchor):
+    import math
+    from mathutils import Vector
+    c = cfg.camera
+    if c.sprite_width and c.sprite_height:
+        return c.sprite_width, c.sprite_height, c.pivot[0] * c.sprite_width, c.pivot[1] * c.sprite_height
+    dg = bpy.context.evaluated_depsgraph_get()
+    obs = render.framing_objects(cfg, scene)
+    pts = [ob.evaluated_get(dg).matrix_world @ Vector(v) for ob in obs for v in ob.evaluated_get(dg).bound_box]
+    _, r, u = render.camera_basis(c.directions[0], c.elevation)
+    us = [(p - anchor).dot(r) for p in pts]
+    vs = [(p - anchor).dot(u) for p in pts]
+    ppu, m = c.pixels_per_unit, c.margin
+    px = math.ceil(max(0, -min(us)) * ppu) + m
+    py = math.ceil(max(0, -min(vs)) * ppu) + m
+    return (px + math.ceil(max(0, max(us)) * ppu) + m, py + math.ceil(max(0, max(vs)) * ppu) + m, px, py)
+
+
+# ---------------------------------------------------------------- UI
+
+
+class BTP_UL_anims(bpy.types.UIList):
+    def draw_item(self, context, layout, data, item, icon, active_data, active_propname, index):
+        row = layout.row(align=True)
+        row.prop(item, "enabled")
+        row.label(text=item.action, icon="ACTION")
+        row.prop(item, "fps", text="")
+        row.prop(item, "loop", text="", icon="FILE_REFRESH")
+
+
+class BTP_UL_dirs(bpy.types.UIList):
+    def draw_item(self, context, layout, data, item, icon, active_data, active_propname, index):
+        row = layout.row(align=True)
+        row.prop(item, "name", text="", emboss=False)
+        row.prop(item, "yaw", text="")
+
+
+class BTP_PT_main(bpy.types.Panel):
+    bl_label = "BoneToPix"
+    bl_space_type = "VIEW_3D"
+    bl_region_type = "UI"
+    bl_category = "BoneToPix"
+
+    def draw(self, context):
+        s = context.scene.bonetopix
+        L = self.layout
+        col = L.column(align=True)
+        col.prop(s, "name")
+        col.prop(s, "target")
+        col.prop(s, "output_dir")
+        col.prop(s, "unity_dir")
+
+        L.label(text="Animations")
+        row = L.row()
+        row.template_list("BTP_UL_anims", "", s, "animations", s, "anim_index", rows=4)
+        row.operator("bonetopix.sync_actions", text="", icon="FILE_REFRESH")
+        if s.animations and 0 <= s.anim_index < len(s.animations):
+            a = s.animations[s.anim_index]
+            box = L.box()
+            box.prop(a, "clip")
+            r = box.row(align=True)
+            r.prop(a, "frame_step")
+            r.prop(a, "fps")
+
+        L.label(text="Directions")
+        row = L.row()
+        row.template_list("BTP_UL_dirs", "", s, "directions", s, "dir_index", rows=2)
+        c = row.column(align=True)
+        c.operator("bonetopix.dir_add", text="", icon="ADD").preset = "ONE"
+        c.operator("bonetopix.dir_remove", text="", icon="REMOVE")
+        r = L.row(align=True)
+        r.operator("bonetopix.dir_add", text="4 dirs").preset = "FOUR"
+        r.operator("bonetopix.dir_add", text="8 dirs").preset = "EIGHT"
+
+        L.operator("bonetopix.preview", icon="IMAGE_DATA")
+        L.operator("bonetopix.bake", icon="RENDER_ANIMATION").render_only = False
+        L.operator("bonetopix.save_toml", icon="FILE_TICK")
+
+
+class BTP_PT_render(bpy.types.Panel):
+    bl_label = "Camera & Render"
+    bl_space_type = "VIEW_3D"
+    bl_region_type = "UI"
+    bl_category = "BoneToPix"
+    bl_parent_id = "BTP_PT_main"
+    bl_options = {"DEFAULT_CLOSED"}
+
+    def draw(self, context):
+        s = context.scene.bonetopix
+        col = self.layout.column(align=True)
+        for p in ("engine", "samples", "pixels_per_unit", "supersample", "elevation", "margin"):
+            col.prop(s, p)
+
+
+class BTP_PT_pixel(bpy.types.Panel):
+    bl_label = "Pixel Art"
+    bl_space_type = "VIEW_3D"
+    bl_region_type = "UI"
+    bl_category = "BoneToPix"
+    bl_parent_id = "BTP_PT_main"
+    bl_options = {"DEFAULT_CLOSED"}
+
+    def draw(self, context):
+        s = context.scene.bonetopix
+        col = self.layout.column(align=True)
+        for p in ("downscale", "palette", "palette_size", "outline", "outline_color", "remove_orphans", "normal_map"):
+            col.prop(s, p)
+
+
+classes = (BTP_Anim, BTP_Dir, BTP_Settings, BTP_OT_sync_actions, BTP_OT_dir_add, BTP_OT_dir_remove,
+           BTP_OT_save_toml, BTP_OT_bake, BTP_OT_preview, BTP_UL_anims, BTP_UL_dirs,
+           BTP_PT_main, BTP_PT_render, BTP_PT_pixel)
+
+
+def register():
+    for c in classes:
+        bpy.utils.register_class(c)
+    bpy.types.Scene.bonetopix = PointerProperty(type=BTP_Settings)
+
+
+def unregister():
+    del bpy.types.Scene.bonetopix
+    for c in reversed(classes):
+        bpy.utils.unregister_class(c)

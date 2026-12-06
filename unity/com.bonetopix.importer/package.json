@@ -1,0 +1,11 @@
+{
+  "name": "com.bonetopix.importer",
+  "version": "0.1.0",
+  "displayName": "BoneToPix Importer",
+  "description": "Imports BoneToPix pixel-art sprite sheets (sliced sprites, normal maps, animation clips, animator controller) and drives the Blender bake pipeline from the editor.",
+  "unity": "2022.3",
+  "dependencies": {
+    "com.unity.2d.sprite": "1.0.0"
+  },
+  "author": { "name": "BoneToPix" }
+}

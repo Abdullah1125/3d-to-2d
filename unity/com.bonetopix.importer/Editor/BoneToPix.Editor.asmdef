@@ -1,0 +1,7 @@
+{
+  "name": "BoneToPix.Editor",
+  "rootNamespace": "BoneToPix.Editor",
+  "references": ["BoneToPix.Runtime", "Unity.2D.Sprite.Editor"],
+  "includePlatforms": ["Editor"],
+  "autoReferenced": true
+}

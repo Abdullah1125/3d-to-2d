@@ -1,0 +1,6 @@
+{
+  "name": "BoneToPix.Runtime",
+  "rootNamespace": "BoneToPix",
+  "references": [],
+  "autoReferenced": true
+}

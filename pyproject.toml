@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "bonetopix"
+version = "0.1.0"
+description = "Semi-automatic 3D animation -> pixel-art sprite pipeline (Blender -> Unity)"
+requires-python = ">=3.10"
+dependencies = ["numpy>=1.23", "pillow>=9"]
+
+[project.optional-dependencies]
+dev = ["pytest"]
+
+[project.scripts]
+bonetopix = "bonetopix.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["bonetopix*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

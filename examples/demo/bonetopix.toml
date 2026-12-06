@@ -1,0 +1,40 @@
+[project]
+name = "demo"
+blend_file = "demo.blend"
+
+[blender]
+engine = "CYCLES"        # EEVEE is faster on a machine with a GPU
+samples = 8
+target = "Rig"
+
+[camera]
+pixels_per_unit = 32
+supersample = 6
+elevation = 0
+directions = [
+  { name = "right", yaw = -90 },
+  { name = "front", yaw = 0 },
+]
+
+[pixel]
+downscale = "mode"
+palette = "auto"
+palette_size = 12
+outline = "outer"
+outline_color = "auto"
+
+[export]
+output_dir = "build"
+unity_dir = ""
+
+[[animations]]
+action = "Idle"
+fps = 8
+frame_step = 3
+frame_end = 23
+
+[[animations]]
+action = "Attack"
+loop = false
+fps = 12
+frame_step = 1
