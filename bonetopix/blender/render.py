@@ -169,12 +169,29 @@ def apply_action(target: bpy.types.Object, action: bpy.types.Action) -> None:
         target.animation_data_create()
     ad = target.animation_data
     ad.action = action
-    # Blender 4.4+ slotted actions: make sure a slot is bound.
-    if hasattr(ad, "action_slot") and ad.action_slot is None and len(getattr(action, "slots", [])):
-        for slot in action.slots:
-            if getattr(slot, "target_id_type", "OBJECT") == "OBJECT":
-                ad.action_slot = slot
-                break
+    # Blender 4.4+ slotted actions. An action imported for another object (e.g. a
+    # Mixamo FBX whose armature was deleted) keeps its keys in a slot named after
+    # that object, and Blender may bind an *empty* slot instead -> static renders.
+    # Bind the slot that actually holds the animation.
+    slots = list(getattr(action, "slots", []))
+    if not hasattr(ad, "action_slot") or not slots:
+        return
+
+    def n_curves(slot) -> int:
+        try:
+            from bpy_extras import anim_utils
+            cb = anim_utils.action_get_channelbag_for_slot(action, slot)
+            return len(cb.fcurves) if cb else 0
+        except Exception:
+            return 0
+
+    cur = ad.action_slot
+    if cur is not None and n_curves(cur) > 0:
+        return
+    cands = [s for s in slots if getattr(s, "target_id_type", "OBJECT") in ("OBJECT", "UNSPECIFIED")]
+    best = max(cands, key=n_curves, default=None)
+    if best is not None and (cur is None or n_curves(best) > 0):
+        ad.action_slot = best
 
 
 def frames_for(anim: Animation, action: bpy.types.Action) -> list[int]:
