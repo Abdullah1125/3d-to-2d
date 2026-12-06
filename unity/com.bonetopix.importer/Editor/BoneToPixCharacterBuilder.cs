@@ -38,6 +38,8 @@ namespace BoneToPix.Editor
             var sprite = FirstSprite(ctrl);
             var sr = go.AddComponent<SpriteRenderer>();
             sr.sprite = sprite;
+            var lit = SpriteLitMaterial();
+            if (lit != null) sr.sharedMaterial = lit; // lit by 2D lights, uses the _NormalMap secondary texture
 
             var anim = go.AddComponent<Animator>();
             anim.runtimeAnimatorController = ctrl;
@@ -67,7 +69,95 @@ namespace BoneToPix.Editor
             go.transform.position = Vector3.zero;
             EnsureGround();
             EnsureCamera(go.transform);
+            EnsureLights(go.transform);
             return go;
+        }
+
+        // ------------------------------------------------------------ 2D lights
+
+        const string Light2DTypeName = "UnityEngine.Rendering.Universal.Light2D";
+        // Serialized enum values of URP's Light2D
+        const int LightTypePoint = 3, LightTypeGlobal = 4, NormalMapAccurate = 1;
+
+        [MenuItem("Tools/BoneToPix/Add Normal-Mapped Light To Selection")]
+        public static void AddLightToSelection()
+        {
+            var t = Selection.activeTransform;
+            if (t == null) { Debug.LogWarning("BoneToPix: select your character first."); return; }
+            EnsureLights(t, forcePoint: true);
+        }
+
+        static Material SpriteLitMaterial()
+        {
+            foreach (var guid in AssetDatabase.FindAssets("Sprite-Lit-Default t:Material"))
+            {
+                var m = AssetDatabase.LoadAssetAtPath<Material>(AssetDatabase.GUIDToAssetPath(guid));
+                if (m != null && m.name == "Sprite-Lit-Default") return m;
+            }
+            return null;
+        }
+
+        static void EnsureLights(Transform character, bool forcePoint = false)
+        {
+            var lightType = FindType(Light2DTypeName, byFullName: true);
+            if (lightType == null)
+            {
+                Debug.LogWarning("BoneToPix: URP 2D (Light2D) not found; skipping lights.");
+                return;
+            }
+#if UNITY_2022_2_OR_NEWER
+            var all = UnityEngine.Object.FindObjectsByType(lightType, FindObjectsSortMode.None);
+#else
+            var all = UnityEngine.Object.FindObjectsOfType(lightType);
+#endif
+            bool hasGlobal = all.Any(l => LightTypeOf(l) == LightTypeGlobal);
+            if (!hasGlobal)
+            {
+                var g = new GameObject("Global Light 2D");
+                Undo.RegisterCreatedObjectUndo(g, "Create Global Light 2D");
+                var gl = g.AddComponent(lightType);
+                Configure(gl, LightTypeGlobal, intensity: 0.6f, normalMaps: false, radius: 0f, color: Color.white);
+            }
+            bool hasPoint = all.Any(l => LightTypeOf(l) == LightTypePoint);
+            if (hasPoint && !forcePoint) return;
+
+            var p = new GameObject("Normal Map Light");
+            Undo.RegisterCreatedObjectUndo(p, "Create Normal Map Light");
+            p.transform.SetParent(character, false);
+            p.transform.localPosition = new Vector3(-1.2f, 2.2f, 0f); // above-left of the character, moves with it
+            var pl = p.AddComponent(lightType);
+            Configure(pl, LightTypePoint, intensity: 1.6f, normalMaps: true, radius: 5f, color: new Color(1f, 0.85f, 0.65f));
+            Selection.activeGameObject = p;
+            Debug.Log("BoneToPix: added a point light with normal maps. Lower the Global Light 2D intensity (~0.4) for a stronger effect.");
+        }
+
+        static int LightTypeOf(UnityEngine.Object light)
+        {
+            var so = new SerializedObject(light);
+            var prop = so.FindProperty("m_LightType");
+            return prop != null ? prop.intValue : -1;
+        }
+
+        static void Configure(Component light, int type, float intensity, bool normalMaps, float radius, Color color)
+        {
+            var so = new SerializedObject(light);
+            void SetInt(string n, int v) { var pr = so.FindProperty(n); if (pr != null) pr.intValue = v; }
+            void SetFloat(string n, float v) { var pr = so.FindProperty(n); if (pr != null) pr.floatValue = v; }
+            SetInt("m_LightType", type);
+            SetFloat("m_Intensity", intensity);
+            var c = so.FindProperty("m_Color");
+            if (c != null) c.colorValue = color;
+            if (radius > 0f)
+            {
+                SetFloat("m_PointLightOuterRadius", radius);
+                SetFloat("m_PointLightInnerRadius", radius * 0.15f);
+            }
+            if (normalMaps)
+            {
+                SetInt("m_NormalMapQuality", NormalMapAccurate);
+                SetFloat("m_NormalMapDistance", 1.5f);
+            }
+            so.ApplyModifiedProperties();
         }
 
         static Sprite FirstSprite(AnimatorController ctrl)
@@ -115,10 +205,10 @@ namespace BoneToPix.Editor
             }
         }
 
-        static Type FindType(string typeName) =>
+        static Type FindType(string typeName, bool byFullName = false) =>
             AppDomain.CurrentDomain.GetAssemblies()
                 .Select(a => { try { return a.GetTypes(); } catch { return Type.EmptyTypes; } })
                 .SelectMany(t => t)
-                .FirstOrDefault(t => t.Name == typeName && typeof(Component).IsAssignableFrom(t));
+                .FirstOrDefault(t => (byFullName ? t.FullName : t.Name) == typeName && typeof(Component).IsAssignableFrom(t));
     }
 }
