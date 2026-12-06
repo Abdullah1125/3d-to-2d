@@ -151,16 +151,16 @@ namespace BoneToPix.Editor
         void StartNext()
         {
             if (batch.Count == 0) return;
-            Start("build", batch.Dequeue());
+            RunCommand("build", batch.Dequeue());
         }
 
         void Run(string cmd)
         {
             batch.Clear();
-            Start(cmd, configs[selected]);
+            RunCommand(cmd, configs[selected]);
         }
 
-        void Start(string cmd, string config)
+        void RunCommand(string cmd, string config)
         {
             if (string.IsNullOrEmpty(toolRoot) || !Directory.Exists(Path.Combine(toolRoot, "bonetopix")))
             {
