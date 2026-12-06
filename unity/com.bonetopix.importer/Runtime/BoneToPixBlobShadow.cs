@@ -13,6 +13,9 @@ namespace BoneToPix
         public float width = 0f;
         [Range(0f, 1f)] public float opacity = 0.45f;
         public Color color = new Color(0.08f, 0.05f, 0.12f);
+        [Tooltip("Side-view games: look for ground below and stick the shadow to it. " +
+                 "Off (top-down / isometric games): the shadow always sits at the feet.")]
+        public bool findGround = true;
         [Tooltip("How far down to look for ground.")]
         public float maxDistance = 6f;
         [Tooltip("Height at which the shadow has faded out.")]
@@ -51,7 +54,7 @@ namespace BoneToPix
         {
             if (shadow == null) return;
             var origin = (Vector2)transform.position + Vector2.up * 0.05f;
-            int n = Physics2D.Raycast(origin, Vector2.down, new ContactFilter2D { useTriggers = false }, hits, maxDistance);
+            int n = !findGround ? 0 : Physics2D.Raycast(origin, Vector2.down, new ContactFilter2D { useTriggers = false }, hits, maxDistance);
             RaycastHit2D? ground = null;
             for (int i = 0; i < n; i++)
             {
@@ -59,16 +62,22 @@ namespace BoneToPix
                 ground = hits[i];
                 break;
             }
-            if (ground == null) { shadow.enabled = false; return; }
+            float groundY;
+            if (!findGround || ground == null)
+            {
+                // top-down / no gravity: the pivot is the feet, the shadow lives there
+                groundY = transform.position.y;
+            }
+            else groundY = ground.Value.point.y;
             shadow.enabled = true;
 
-            float h = Mathf.Max(0f, transform.position.y - ground.Value.point.y);
+            float h = Mathf.Max(0f, transform.position.y - groundY);
             float k = Mathf.Clamp01(1f - h / Mathf.Max(fadeHeight, 0.01f));
             float w = width > 0f ? width : (owner != null && owner.sprite != null ? owner.sprite.bounds.size.x * 0.7f : 1f);
             w *= Mathf.Lerp(0.5f, 1f, k);
 
             var t = shadow.transform;
-            t.position = new Vector3(transform.position.x, ground.Value.point.y + 0.02f, transform.position.z);
+            t.position = new Vector3(transform.position.x, groundY + 0.02f, transform.position.z);
             var ls = transform.lossyScale;
             t.localScale = new Vector3(w / Mathf.Max(Mathf.Abs(ls.x), 1e-4f), w * 0.22f / Mathf.Max(Mathf.Abs(ls.y), 1e-4f), 1f);
             var c = color; c.a = opacity * k;

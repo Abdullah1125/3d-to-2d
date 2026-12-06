@@ -14,6 +14,7 @@ bl_info = {
     "category": "Animation",
 }
 
+import math
 import sys
 import tempfile
 from pathlib import Path
@@ -56,7 +57,8 @@ class BTP_Anim(bpy.types.PropertyGroup):
 
 class BTP_Dir(bpy.types.PropertyGroup):
     name: StringProperty(name="Name", default="right")
-    yaw: FloatProperty(name="Yaw", default=-90.0, description="Camera yaw in degrees. 0 = front view (Numpad 1)")
+    yaw: FloatProperty(name="Yaw", default=-90.0, description="Camera yaw in degrees. 0 = front view (Numpad 1)",
+                       update=lambda self, ctx: _refresh_view_cam(ctx))
 
 
 class BTP_Settings(bpy.types.PropertyGroup):
@@ -71,9 +73,12 @@ class BTP_Settings(bpy.types.PropertyGroup):
                            items=[("flat", "Flat (texture colours)", "Even white light; add lighting in Unity with normal maps"),
                                   ("scene", "Scene lights", "Use the lights in this .blend")])
     samples: IntProperty(name="Samples", default=16, min=1, max=1024)
-    pixels_per_unit: FloatProperty(name="Pixels / meter", default=32.0, min=1.0)
+    pixels_per_unit: FloatProperty(name="Pixels / meter", default=32.0, min=1.0,
+                                   update=lambda self, ctx: _refresh_view_cam(ctx))
     supersample: IntProperty(name="Supersample", default=8, min=1, max=16)
-    elevation: FloatProperty(name="Elevation", default=0.0, min=-89.0, max=89.0)
+    elevation: FloatProperty(name="Camera angle", default=0.0, min=0.0, max=math.radians(89.0), subtype="ANGLE",
+                             description="How much the camera looks down. 0 = side view, 30 = 3/4, 35 = isometric, "
+                                         "60 = top-down", update=lambda self, ctx: _refresh_view_cam(ctx))
     margin: IntProperty(name="Margin", default=2, min=0, max=64)
     style: EnumProperty(name="Output", default="pixel", update=lambda self, ctx: _style_changed(self),
                         items=[("pixel", "Pixel Art", "Crisp pixels, palette, outline"),
@@ -103,7 +108,7 @@ class BTP_Settings(bpy.types.PropertyGroup):
     animations: CollectionProperty(type=BTP_Anim)
     anim_index: IntProperty()
     directions: CollectionProperty(type=BTP_Dir)
-    dir_index: IntProperty()
+    dir_index: IntProperty(update=lambda self, ctx: _refresh_view_cam(ctx))
 
 
 def _style_changed(s) -> None:
@@ -134,7 +139,8 @@ def settings_to_dict(s: BTP_Settings) -> dict:
         "project": {"name": s.name, "blend_file": bpy.data.filepath or "unsaved.blend"},
         "blender": {"engine": s.engine, "samples": s.samples, "target": s.target.name if s.target else "",
                     "lighting": s.lighting},
-        "camera": {"pixels_per_unit": s.pixels_per_unit, "supersample": s.supersample, "elevation": s.elevation,
+        "camera": {"pixels_per_unit": s.pixels_per_unit, "supersample": s.supersample,
+                   "elevation": math.degrees(s.elevation),
                    "margin": s.margin, "directions": dirs},
         "pixel": {"style": s.style, "toon_bands": s.toon_bands, "line_width": s.line_width,
                   "line_color": _hex(s.line_color), "toon_shadow_color": _hex(s.toon_shadow_color),
@@ -428,7 +434,7 @@ class BTP_OT_preview(bpy.types.Operator):
             target = render.get_target(cfg, scene)
             anchor = target.matrix_world.translation.copy()
             # Frame only the current pose so the preview is fast.
-            w, h, pvx, pvy = _preview_layout(render, cfg, scene, anchor)
+            w, h, pvx, pvy = _preview_layout(render, cfg, scene, anchor, d)
             render.configure_render(scene, cfg, w, h)
             cam = render.make_camera(scene)
             render.place_camera(cam, d, cfg, anchor, w, h, (pvx, pvy))
@@ -476,8 +482,7 @@ class BTP_OT_preview(bpy.types.Operator):
         return {"FINISHED"}
 
 
-def _preview_layout(render, cfg, scene, anchor):
-    import math
+def _preview_layout(render, cfg, scene, anchor, direction=None):
     from mathutils import Vector
     c = cfg.camera
     if c.sprite_width and c.sprite_height:
@@ -485,13 +490,94 @@ def _preview_layout(render, cfg, scene, anchor):
     dg = bpy.context.evaluated_depsgraph_get()
     obs = render.framing_objects(cfg, scene)
     pts = [ob.evaluated_get(dg).matrix_world @ Vector(v) for ob in obs for v in ob.evaluated_get(dg).bound_box]
-    _, r, u = render.camera_basis(c.directions[0], c.elevation)
+    _, r, u = render.camera_basis(direction or c.directions[0], c.elevation)
     us = [(p - anchor).dot(r) for p in pts]
     vs = [(p - anchor).dot(u) for p in pts]
     ppu, m = c.pixels_per_unit, c.margin
     px = math.ceil(max(0, -min(us)) * ppu) + m
     py = math.ceil(max(0, -min(vs)) * ppu) + m
     return (px + math.ceil(max(0, max(us)) * ppu) + m, py + math.ceil(max(0, max(vs)) * ppu) + m, px, py)
+
+
+# ---------------------------------------------------------------- camera angle helpers
+
+VIEW_CAM = "BoneToPix View"
+ANGLE_PRESETS = [("SIDE", "Side", 0.0), ("LOW", "Low", 20.0), ("THREE_Q", "3/4", 30.0),
+                 ("ISO", "Iso", 35.264), ("TOP", "Top", 60.0)]
+
+
+def _refresh_view_cam(context) -> None:
+    """Keep the 'BoneToPix View' camera in sync with the angle/direction settings."""
+    scene = context.scene if context else bpy.context.scene
+    cam = bpy.data.objects.get(VIEW_CAM)
+    if cam is None or scene is None:
+        return
+    s = scene.bonetopix
+    try:
+        cfg = settings_to_config(s, allow_no_anims=True)
+    except Exception:
+        return
+    core = _core()
+    from importlib import import_module
+    render = import_module(core.__name__ + ".blender.render")
+    try:
+        target = render.get_target(cfg, scene)
+    except Exception:
+        return
+    d = cfg.camera.directions[min(s.dir_index, len(cfg.camera.directions) - 1)]
+    anchor = target.matrix_world.translation.copy()
+    w, h, pvx, pvy = _preview_layout(render, cfg, scene, anchor, d)
+    render.place_camera(cam, d, cfg, anchor, w, h, (pvx, pvy))
+    # aspect of the camera frame = sprite cell (only resolution is touched, not engine/output)
+    scene.render.resolution_x, scene.render.resolution_y = max(4, w * 4), max(4, h * 4)
+    scene.render.resolution_percentage = 100
+
+
+class BTP_OT_angle_preset(bpy.types.Operator):
+    bl_idname = "bonetopix.angle_preset"
+    bl_label = "Camera Angle Preset"
+    bl_description = "Side 0, Low 20, 3/4 30, Isometric 35.26, Top-down 60 degrees"
+    angle: FloatProperty()
+
+    def execute(self, context):
+        context.scene.bonetopix.elevation = math.radians(self.angle)
+        return {"FINISHED"}
+
+
+class BTP_OT_view_camera(bpy.types.Operator):
+    bl_idname = "bonetopix.view_camera"
+    bl_label = "Look Through BoneToPix Camera"
+    bl_description = ("Create/update a camera that shows exactly what will be baked for the selected direction "
+                      "and look through it. It follows angle and direction changes")
+
+    def execute(self, context):
+        scene = context.scene
+        cam = bpy.data.objects.get(VIEW_CAM)
+        if cam is None:
+            cam = bpy.data.objects.new(VIEW_CAM, bpy.data.cameras.new(VIEW_CAM))
+            scene.collection.objects.link(cam)
+        cam.hide_render = True
+        scene.camera = cam
+        _refresh_view_cam(context)
+        for area in context.screen.areas:
+            if area.type == "VIEW_3D":
+                area.spaces.active.region_3d.view_perspective = "CAMERA"
+                break
+        return {"FINISHED"}
+
+
+class BTP_OT_view_camera_remove(bpy.types.Operator):
+    bl_idname = "bonetopix.view_camera_remove"
+    bl_label = "Remove View Camera"
+
+    def execute(self, context):
+        cam = bpy.data.objects.get(VIEW_CAM)
+        if cam is not None:
+            data = cam.data
+            bpy.data.objects.remove(cam, do_unlink=True)
+            if data and data.users == 0:
+                bpy.data.cameras.remove(data)
+        return {"FINISHED"}
 
 
 # ---------------------------------------------------------------- UI
@@ -545,6 +631,19 @@ class BTP_PT_main(bpy.types.Panel):
             r.prop(a, "fps")
             box.prop(a, "in_place")
 
+        L.label(text="Camera angle")
+        box = L.box()
+        box.prop(s, "elevation", slider=True)
+        r = box.row(align=True)
+        for _, label, ang in ANGLE_PRESETS:
+            op = r.operator("bonetopix.angle_preset", text=label, depress=abs(math.degrees(s.elevation) - ang) < 0.05)
+            op.angle = ang
+        r = box.row(align=True)
+        has_cam = bpy.data.objects.get(VIEW_CAM) is not None
+        r.operator("bonetopix.view_camera", icon="VIEW_CAMERA", text="Update View" if has_cam else "Look Through")
+        if has_cam:
+            r.operator("bonetopix.view_camera_remove", icon="X", text="")
+
         L.label(text="Directions")
         row = L.row()
         row.template_list("BTP_UL_dirs", "", s, "directions", s, "dir_index", rows=2)
@@ -571,7 +670,7 @@ class BTP_PT_render(bpy.types.Panel):
     def draw(self, context):
         s = context.scene.bonetopix
         col = self.layout.column(align=True)
-        for p in ("engine", "samples", "lighting", "pixels_per_unit", "supersample", "elevation", "margin"):
+        for p in ("engine", "samples", "lighting", "pixels_per_unit", "supersample", "margin"):
             col.prop(s, p)
 
 
@@ -597,7 +696,8 @@ class BTP_PT_pixel(bpy.types.Panel):
 
 
 classes = (BTP_Anim, BTP_Dir, BTP_Settings, BTP_OT_sync_actions, BTP_OT_dir_add, BTP_OT_dir_remove,
-           BTP_OT_import_fbx, BTP_OT_save_toml, BTP_OT_bake, BTP_OT_preview, BTP_UL_anims, BTP_UL_dirs,
+           BTP_OT_import_fbx, BTP_OT_save_toml, BTP_OT_bake, BTP_OT_preview, BTP_OT_angle_preset,
+           BTP_OT_view_camera, BTP_OT_view_camera_remove, BTP_UL_anims, BTP_UL_dirs,
            BTP_PT_main, BTP_PT_render, BTP_PT_pixel)
 
 

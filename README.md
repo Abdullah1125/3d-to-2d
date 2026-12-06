@@ -29,6 +29,7 @@ sprite sheet + normal map + animasyon klipleri olarak **Unity'ye otomatik aktar�
 
 ### Pipeline'ın yaptıkları
 - **Piksel kilitli kamera:** `pixels_per_unit` sabit olduğu için tüm animasyonlarda karakter aynı ölçekte, pivot (ayak noktası) her karede aynı pikselde. Sprite boyutu, tüm aksiyonların tüm karelerinin sınırlarından **otomatik** hesaplanır.
+- **Kamera açısı:** `elevation` (0 = yandan, 20 = alçak, 30 = ¾, 35.26 = izometrik, 60 = top-down). Blender panelinde hazır düğmeler ve **Look Through** ile canlı kamera önizlemesi var; açı/yön değiştikçe kamera güncellenir.
 - **Yönler:** yan görünüm (platformer), 4 veya 8 yön (izometrik/top-down) — her yön ayrı klip olur (`run_right`, `run_ne`…).
 - **"Twos" animasyon:** `frame_step = 2` ile her 2. kare render edilir, pixel-art'a özgü kesik hareket hissi.
 - **Pikselleştirme:** süper örnekleme (`supersample`), sonra
