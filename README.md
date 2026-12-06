@@ -1,5 +1,7 @@
 # BoneToPix — 3D animasyondan 2D pixel-art sprite'a (Blender → Unity)
 
+> 📘 **Adım adım kurulum ve tüm ayarların açıklaması: [docs/KULLANIM.md](docs/KULLANIM.md)**
+
 Dead Cells'in kullandığı yöntemi yarı otomatik hale getiren bir pipeline:
 karakteri **Blender'da 3D olarak rig'leyip animasyonlarsın**, BoneToPix her aksiyonu
 pikseli kilitlenmiş ortografik bir kamerayla render eder, temiz pixel-art'a çevirir,
