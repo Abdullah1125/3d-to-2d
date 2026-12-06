@@ -23,6 +23,8 @@ namespace BoneToPix
     {
         [Tooltip("Mirror the closest direction with flipX when a direction was not baked.")]
         public bool mirrorMissingDirections = true;
+        [Tooltip("Log every animation/direction switch to the Console (for debugging).")]
+        public bool logChoices = false;
 
         public static readonly Dictionary<string, string[]> Categories = new Dictionary<string, string[]>
         {
@@ -189,9 +191,28 @@ namespace BoneToPix
                 t = Mathf.Repeat(info.normalizedTime, 1f);
             }
             animator.Play(pick.hash, 0, t);
+            if (logChoices)
+                Debug.Log($"BoneToPix: '{animationOrCategory}' facing {Facing} -> state '{pick.state}'{(flip ? " (mirrored)" : "")}", this);
             current = pick;
             playStartTime = Time.time;
+            checkedState = false;
             return true;
+        }
+
+        bool checkedState;
+        readonly HashSet<int> warned = new HashSet<int>();
+
+        void LateUpdate()
+        {
+            // Diagnose "character disappears": the played clip shows no sprite.
+            if (checkedState || current == null || sr == null || animator == null) return;
+            var info = animator.GetCurrentAnimatorStateInfo(0);
+            if (info.shortNameHash != current.hash) return; // not entered yet
+            checkedState = true;
+            if (sr.sprite == null && warned.Add(current.hash))
+                Debug.LogWarning($"BoneToPix: clip '{current.state}' shows no sprite (texture not sliced or sprites missing). " +
+                                 "Select its .png in the Project window: Sprite Mode must be Multiple with frames. " +
+                                 "Try Tools > BoneToPix > Rebuild All Imported Characters.", this);
         }
 
         /// <summary>Non-looping animation (e.g. attack) has reached its end.</summary>
