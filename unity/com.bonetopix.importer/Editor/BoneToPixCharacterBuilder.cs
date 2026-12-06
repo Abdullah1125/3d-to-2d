@@ -194,7 +194,12 @@ namespace BoneToPix.Editor
             var cam = Camera.main;
             if (cam == null) return;
             Undo.RecordObject(cam.transform, "Move Camera");
-            cam.transform.position = new Vector3(0f, 1f, -10f);
+            Undo.RecordObject(cam, "Camera Size");
+            var tsr = target.GetComponent<SpriteRenderer>();
+            float charH = tsr != null && tsr.sprite != null ? Mathf.Max(0.5f, tsr.sprite.bounds.max.y) : 1.8f;
+            if (cam.orthographic)
+                cam.orthographicSize = Mathf.Max(1.5f, charH * 1.75f); // character ~30% of screen height
+            cam.transform.position = new Vector3(0f, charH * 0.6f, -10f);
             var follow = FindType("CameraFollow2D");
             if (follow == null) return;
             var comp = cam.GetComponent(follow) ?? Undo.AddComponent(cam.gameObject, follow);
