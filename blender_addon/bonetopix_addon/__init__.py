@@ -201,6 +201,105 @@ class BTP_OT_dir_remove(bpy.types.Operator):
         return {"FINISHED"}
 
 
+class BTP_OT_import_fbx(bpy.types.Operator):
+    """Import a character + animation FBX files (e.g. Mixamo) in one go.
+
+    The first file becomes the character. From every other file only the
+    animation is kept: it is renamed after the file (run.fbx -> "Run"), protected
+    with a fake user, and the duplicate armature/mesh that came with it is deleted.
+    """
+    bl_idname = "bonetopix.import_fbx"
+    bl_label = "Import Character / Animations (FBX)"
+    bl_options = {"REGISTER", "UNDO"}
+
+    filter_glob: StringProperty(default="*.fbx", options={"HIDDEN"})
+    directory: StringProperty(subtype="DIR_PATH")
+    files: CollectionProperty(type=bpy.types.OperatorFileListElement)
+
+    def invoke(self, context, event):
+        context.window_manager.fileselect_add(self)
+        return {"RUNNING_MODAL"}
+
+    def execute(self, context):
+        import addon_utils
+        if not hasattr(bpy.ops.import_scene, "fbx"):
+            addon_utils.enable("io_scene_fbx", default_set=True)
+        s = context.scene.bonetopix
+        names = sorted(f.name for f in self.files if f.name.lower().endswith(".fbx"))
+        if not names:
+            self.report({"ERROR"}, "Select one or more .fbx files")
+            return {"CANCELLED"}
+        # Put the file whose name looks like a plain character first (idle/character/t-pose).
+        names.sort(key=lambda n: (0 if any(k in n.lower() for k in ("idle", "character", "pose", "skin")) else 1, n))
+
+        core = _core()
+        from importlib import import_module
+        render = import_module(core.__name__ + ".blender.render")
+
+        target = s.target if s.target and s.target.type == "ARMATURE" else None
+        imported = []
+        for name in names:
+            before = set(bpy.data.objects)
+            path = str(Path(self.directory) / name)
+            try:
+                bpy.ops.import_scene.fbx(filepath=path)
+            except Exception as e:
+                self.report({"ERROR"}, f"{name}: {e}")
+                return {"CANCELLED"}
+            new = [o for o in bpy.data.objects if o not in before]
+            arm = next((o for o in new if o.type == "ARMATURE"), None)
+            if arm is None:
+                self.report({"WARNING"}, f"{name}: no armature found, skipped")
+                continue
+            act = arm.animation_data.action if arm.animation_data else None
+            if act is not None:
+                act.name = Path(name).stem.replace("_", " ").title()
+                act.use_fake_user = True
+            if target is None:
+                target = arm
+                arm.name = "Armature"
+                s.target = arm
+                if not s.name or s.name == "character":
+                    s.name = "hero"
+            else:
+                # keep only the animation: drop the duplicate rig and its meshes
+                for o in new:
+                    bpy.data.objects.remove(o, do_unlink=True)
+            if act is not None:
+                imported.append(act)
+
+        if target is None:
+            self.report({"ERROR"}, "No armature imported")
+            return {"CANCELLED"}
+        for o in context.view_layer.objects:
+            o.select_set(False)
+        target.select_set(True)
+        context.view_layer.objects.active = target
+        if imported:
+            render.apply_action(target, imported[-1])
+            fs, fe = imported[-1].frame_range
+            context.scene.frame_start, context.scene.frame_end = int(fs), int(fe)
+        _purge_orphans()
+        bpy.ops.bonetopix.sync_actions()
+        for a in s.animations:
+            low = a.action.lower()
+            if "idle" in low:
+                a.fps, a.frame_step = 8.0, 3
+            elif any(k in low for k in ("run", "walk", "jog", "sprint")):
+                a.fps, a.frame_step = 12.0, 2
+            elif any(k in low for k in ("attack", "hit", "jump", "death", "die", "slash", "punch", "kick")):
+                a.loop, a.fps, a.frame_step = False, 12.0, 2
+        self.report({"INFO"}, f"Rig '{target.name}', actions: {', '.join(a.name for a in imported) or '-'}")
+        return {"FINISHED"}
+
+
+def _purge_orphans():
+    for coll in (bpy.data.meshes, bpy.data.armatures, bpy.data.materials):
+        for item in list(coll):
+            if item.users == 0 and not item.use_fake_user:
+                coll.remove(item)
+
+
 class BTP_OT_save_toml(bpy.types.Operator):
     bl_idname = "bonetopix.save_toml"
     bl_label = "Save bonetopix.toml"
@@ -364,6 +463,7 @@ class BTP_PT_main(bpy.types.Panel):
     def draw(self, context):
         s = context.scene.bonetopix
         L = self.layout
+        L.operator("bonetopix.import_fbx", icon="IMPORT")
         col = L.column(align=True)
         col.prop(s, "name")
         col.prop(s, "target")
@@ -428,7 +528,7 @@ class BTP_PT_pixel(bpy.types.Panel):
 
 
 classes = (BTP_Anim, BTP_Dir, BTP_Settings, BTP_OT_sync_actions, BTP_OT_dir_add, BTP_OT_dir_remove,
-           BTP_OT_save_toml, BTP_OT_bake, BTP_OT_preview, BTP_UL_anims, BTP_UL_dirs,
+           BTP_OT_import_fbx, BTP_OT_save_toml, BTP_OT_bake, BTP_OT_preview, BTP_UL_anims, BTP_UL_dirs,
            BTP_PT_main, BTP_PT_render, BTP_PT_pixel)
 
 
