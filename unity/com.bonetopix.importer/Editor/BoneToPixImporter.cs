@@ -284,7 +284,7 @@ namespace BoneToPix.Editor
         /// <summary>
         /// Drop states left over from an earlier bake (e.g. "idle_right" after re-baking as 4 directions
         /// "idle_e"): their sheets were deleted, so they would show no sprite. Only states whose clip
-        /// lives in this character's Animations folder (or is missing) are touched; the .anim files of
+        /// lives in this character's Animations folder are touched; the .anim files of
         /// removed states are deleted too.
         /// </summary>
         static void RemoveStaleStates(string controllerPath, AnimatorStateMachine sm, List<AnimationClip> current,
