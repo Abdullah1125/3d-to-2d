@@ -25,7 +25,7 @@ outline_color = "auto"
 
 [export]
 output_dir = "build"
-unity_dir = ""
+unity_dir = "../../Assets/Art/Demo"   # this repo is also the Unity project
 
 [[animations]]
 action = "Idle"

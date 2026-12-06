@@ -8,25 +8,20 @@ build/
 examples/**/build/
 examples/demo/*.blend
 
-# ---- Unity project (game/) ----
-game/[Ll]ibrary/
-game/[Tt]emp/
-game/[Oo]bj/
-game/[Ll]ogs/
-game/[Uu]ser[Ss]ettings/
-game/[Bb]uild/
-game/[Bb]uilds/
-game/MemoryCaptures/
-game/.vs/
-game/.vscode/
-game/.idea/
-game/*.csproj
-game/*.sln
-game/*.slnx
-game/*.user
-game/*.pidb
-game/*.booproj
-game/*.unityproj
-game/sysinfo.txt
-game/crashlytics-build.properties
-# Editor.log is allowed on purpose (copy it to game/Logs-share/ to share errors)
+# ---- Unity project (repo root) ----
+/[Ll]ibrary/
+/[Tt]emp/
+/[Oo]bj/
+/[Ll]ogs/
+/[Uu]ser[Ss]ettings/
+/[Bb]uild/
+/[Bb]uilds/
+/MemoryCaptures/
+/.vs/
+/.vscode/
+/.idea/
+/*.csproj
+/*.sln
+/*.slnx
+/*.user
+/sysinfo.txt
