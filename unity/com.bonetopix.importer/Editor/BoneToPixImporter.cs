@@ -265,7 +265,38 @@ namespace BoneToPix.Editor
             }
             if (sm.defaultState == null)
                 sm.defaultState = existing.FirstOrDefault(s => s.name.StartsWith("idle")) ?? existing.FirstOrDefault();
+            AddLocomotion(ctrl, sm, existing);
             EditorUtility.SetDirty(ctrl);
+        }
+
+        public const string SpeedParam = "Speed";
+        static readonly string[] MoveNames = { "run", "walk", "jog", "sprint" };
+
+        /// <summary>
+        /// idle_X &lt;-&gt; run_X transitions driven by a float "Speed" parameter, added once
+        /// (only when the idle state has no transition to the move state yet).
+        /// </summary>
+        static void AddLocomotion(AnimatorController ctrl, AnimatorStateMachine sm, List<AnimatorState> states)
+        {
+            foreach (var idle in states.Where(s => s.name.StartsWith("idle")))
+            {
+                var suffix = idle.name.Substring(4); // "_right"
+                var move = states.FirstOrDefault(s => MoveNames.Any(n => s.name == n + suffix));
+                if (move == null || idle.transitions.Any(t => t.destinationState == move)) continue;
+
+                if (!ctrl.parameters.Any(p => p.name == SpeedParam))
+                    ctrl.AddParameter(SpeedParam, AnimatorControllerParameterType.Float);
+
+                var go = idle.AddTransition(move);
+                go.hasExitTime = false;
+                go.duration = 0f; // pixel art: snap, never blend
+                go.AddCondition(AnimatorConditionMode.Greater, 0.1f, SpeedParam);
+
+                var back = move.AddTransition(idle);
+                back.hasExitTime = false;
+                back.duration = 0f;
+                back.AddCondition(AnimatorConditionMode.Less, 0.1f, SpeedParam);
+            }
         }
     }
 }
