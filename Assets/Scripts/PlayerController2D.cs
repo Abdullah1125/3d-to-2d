@@ -1,12 +1,15 @@
+using BoneToPix;
 using UnityEngine;
 #if ENABLE_INPUT_SYSTEM
 using UnityEngine.InputSystem;
 #endif
 
 /// <summary>
-/// Simple platformer movement for a BoneToPix character.
-/// A/D or arrows (or gamepad stick) to run, Space / W / Up / gamepad South to jump.
-/// Drives the Animator's "Speed" parameter (idle &lt;-&gt; run) and flips the sprite.
+/// Side-view platformer movement for a BoneToPix character.
+///   A/D or arrows (or gamepad stick) : run      Space / W / Up / gamepad South : jump
+///   J / left mouse / gamepad West    : attack (if an attack clip exists)
+/// Animations are picked automatically by BoneToPixAnimator: idle, move (run/walk),
+/// jump and fall when airborne (if baked), attack; facing left mirrors the right-facing art.
 /// </summary>
 [RequireComponent(typeof(Rigidbody2D))]
 public class PlayerController2D : MonoBehaviour
@@ -14,91 +17,64 @@ public class PlayerController2D : MonoBehaviour
     [Header("Movement")]
     public float runSpeed = 5f;
     public float jumpSpeed = 8f;
-    [Tooltip("True if the sprites were baked facing right (BoneToPix default 'right' direction).")]
-    public bool spritesFaceRight = true;
+    [Tooltip("Can the character steer while attacking on the ground?")]
+    public bool moveWhileAttacking = false;
 
-    [Header("Animation (empty = auto-detect from clip names)")]
-    public string idleState = "";
-    public string runState = "";
+    [Header("Animations (name or category: idle, move, jump, fall, attack)")]
+    public string idleAnimation = "idle";
+    public string moveAnimation = "move";
+    public string jumpAnimation = "jump";
+    public string fallAnimation = "fall";
+    public string attackAnimation = "attack";
 
     Rigidbody2D rb;
-    Animator animator;
-    SpriteRenderer sr;
+    BoneToPixAnimator anims;
     ContactFilter2D groundFilter;
     float moveInput;
-    bool jumpPressed;
-    static readonly int SpeedHash = Animator.StringToHash("Speed");
-    bool hasSpeedParam;
-    int idleHash, runHash;
+    bool jumpPressed, attacking;
+    Vector2 facing = Vector2.right;
 
     void Awake()
     {
         rb = GetComponent<Rigidbody2D>();
-        animator = GetComponent<Animator>();
-        sr = GetComponent<SpriteRenderer>();
+        anims = GetComponent<BoneToPixAnimator>();
+        if (anims == null) anims = gameObject.AddComponent<BoneToPixAnimator>();
         groundFilter = new ContactFilter2D();
         groundFilter.SetNormalAngle(45f, 135f); // only contacts whose normal points up = floor
         groundFilter.useTriggers = false;
-        SetupAnimation();
-    }
-
-    // Plays idle/run directly, so it works even if the Animator has no transitions.
-    void SetupAnimation()
-    {
-        if (animator == null || animator.runtimeAnimatorController == null) return;
-        foreach (var p in animator.parameters)
-            if (p.nameHash == SpeedHash && p.type == AnimatorControllerParameterType.Float) hasSpeedParam = true;
-        var clips = animator.runtimeAnimatorController.animationClips;
-        if (string.IsNullOrEmpty(idleState)) idleState = FindClip(clips, "idle", "stand");
-        if (string.IsNullOrEmpty(runState)) runState = FindClip(clips, "run", "walk", "jog", "sprint", "kos");
-        idleHash = Valid(idleState);
-        runHash = Valid(runState);
-        if (idleHash == 0 || runHash == 0)
-            Debug.LogWarning($"{name}: idle/run animation not found (idle='{idleState}', run='{runState}'). " +
-                             "Type the state names into PlayerController2D.");
-    }
-
-    static string FindClip(AnimationClip[] clips, params string[] keys)
-    {
-        foreach (var k in keys)
-            foreach (var c in clips)
-                if (c != null && c.name.ToLowerInvariant().Contains(k)) return c.name;
-        return "";
-    }
-
-    int Valid(string state)
-    {
-        if (string.IsNullOrEmpty(state)) return 0;
-        int h = Animator.StringToHash(state);
-        return animator.HasState(0, h) ? h : 0;
-    }
-
-    void UpdateAnimation(bool moving)
-    {
-        if (animator == null || animator.runtimeAnimatorController == null) return;
-        if (hasSpeedParam) animator.SetFloat(SpeedHash, moving ? 1f : 0f);
-        int want = moving ? runHash : idleHash;
-        if (want != 0 && animator.GetCurrentAnimatorStateInfo(0).shortNameHash != want
-                      && !(animator.IsInTransition(0) && animator.GetNextAnimatorStateInfo(0).shortNameHash == want))
-            animator.Play(want, 0, 0f);
     }
 
     void Update()
     {
         moveInput = ReadMove();
         if (ReadJump()) jumpPressed = true;
+        if (Mathf.Abs(moveInput) > 0.1f) facing = new Vector2(Mathf.Sign(moveInput), 0f);
 
-        if (Mathf.Abs(moveInput) > 0.01f && sr != null)
-            sr.flipX = spritesFaceRight ? moveInput < 0f : moveInput > 0f;
+        if (!attacking && ReadAttack() && anims.Has(attackAnimation))
+        {
+            attacking = true;
+            anims.Play(attackAnimation, facing, restart: true);
+        }
+        if (attacking)
+        {
+            if (!anims.IsFinished()) return;
+            attacking = false;
+        }
 
-        UpdateAnimation(Mathf.Abs(moveInput) > 0.1f);
+        bool grounded = IsGrounded;
+        float vy = Velocity.y;
+        if (!grounded && vy > 0.1f && anims.Has(jumpAnimation)) anims.Play(jumpAnimation, facing);
+        else if (!grounded && vy < -0.1f && anims.Has(fallAnimation)) anims.Play(fallAnimation, facing);
+        else if (Mathf.Abs(moveInput) > 0.1f) anims.Play(moveAnimation, facing);
+        else anims.Play(idleAnimation, facing);
     }
 
     void FixedUpdate()
     {
         var v = Velocity;
-        v.x = moveInput * runSpeed;
-        if (jumpPressed && IsGrounded) v.y = jumpSpeed;
+        bool locked = attacking && !moveWhileAttacking && IsGrounded;
+        v.x = locked ? 0f : moveInput * runSpeed;
+        if (jumpPressed && IsGrounded && !attacking) v.y = jumpSpeed;
         jumpPressed = false;
         Velocity = v;
     }
@@ -143,6 +119,19 @@ public class PlayerController2D : MonoBehaviour
                || (g != null && g.buttonSouth.wasPressedThisFrame);
 #else
         return Input.GetButtonDown("Jump");
+#endif
+    }
+
+    static bool ReadAttack()
+    {
+#if ENABLE_INPUT_SYSTEM
+        var k = Keyboard.current;
+        var m = Mouse.current;
+        var g = Gamepad.current;
+        return (k != null && k.jKey.wasPressedThisFrame) || (m != null && m.leftButton.wasPressedThisFrame)
+               || (g != null && g.buttonWest.wasPressedThisFrame);
+#else
+        return Input.GetKeyDown(KeyCode.J) || Input.GetMouseButtonDown(0);
 #endif
     }
 }

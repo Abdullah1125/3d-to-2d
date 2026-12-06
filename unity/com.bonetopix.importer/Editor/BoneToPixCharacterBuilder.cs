@@ -6,31 +6,57 @@ using UnityEngine;
 
 namespace BoneToPix.Editor
 {
+    public enum CharacterMode { Auto, Platformer, TopDown }
+
     /// <summary>
     /// Right-click a BoneToPix AnimatorController > "BoneToPix/Create Character in Scene":
-    /// SpriteRenderer + Animator + Rigidbody2D + CapsuleCollider2D + event receiver,
-    /// plus "PlayerController2D" / "CameraFollow2D" when those scripts exist in the project,
-    /// and a simple ground if the scene has none.
+    /// SpriteRenderer + Animator + BoneToPixAnimator (automatic clip selection) + Rigidbody2D +
+    /// collider + event receiver + blob shadow, and a controller script:
+    ///   - clips with up/down directions (s, n, ne ...) -> top-down: TopDownController2D, no gravity
+    ///   - otherwise (side view)                        -> platformer: PlayerController2D + ground
     /// </summary>
     public static class BoneToPixCharacterBuilder
     {
-        const string MenuPath = "Assets/BoneToPix/Create Character in Scene";
+        const string MenuRoot = "Assets/BoneToPix/";
 
-        [MenuItem(MenuPath, true)]
+        [MenuItem(MenuRoot + "Create Character in Scene", true)]
+        [MenuItem(MenuRoot + "Create Platformer Character", true)]
+        [MenuItem(MenuRoot + "Create Top-Down Character", true)]
         static bool Validate() => Selection.activeObject is AnimatorController;
 
-        [MenuItem(MenuPath, false, 30)]
-        public static void CreateFromSelection()
+        [MenuItem(MenuRoot + "Create Character in Scene", false, 30)]
+        static void CreateAuto() => CreateFromSelection(CharacterMode.Auto);
+        [MenuItem(MenuRoot + "Create Platformer Character", false, 31)]
+        static void CreatePlatformer() => CreateFromSelection(CharacterMode.Platformer);
+        [MenuItem(MenuRoot + "Create Top-Down Character", false, 32)]
+        static void CreateTopDown() => CreateFromSelection(CharacterMode.TopDown);
+
+        public static void CreateFromSelection(CharacterMode mode)
         {
             var ctrl = Selection.activeObject as AnimatorController;
             if (ctrl == null) return;
-            var go = Create(ctrl);
+            var go = Create(ctrl, mode);
             Selection.activeGameObject = go;
             EditorGUIUtility.PingObject(go);
         }
 
-        public static GameObject Create(AnimatorController ctrl)
+        /// <summary>Top-down if any clip is baked facing up/down (e.g. "run_n", "idle_s", "walk_ne").</summary>
+        public static CharacterMode DetectMode(AnimatorController ctrl)
         {
+            foreach (var clip in ctrl.animationClips)
+            {
+                if (clip == null) continue;
+                var e = BoneToPixAnimator.Parse(clip.name);
+                if (e.direction.Length > 0 && Mathf.Abs(Mathf.Sin(e.angle * Mathf.Deg2Rad)) > 0.3f)
+                    return CharacterMode.TopDown;
+            }
+            return CharacterMode.Platformer;
+        }
+
+        public static GameObject Create(AnimatorController ctrl, CharacterMode mode = CharacterMode.Auto)
+        {
+            if (mode == CharacterMode.Auto) mode = DetectMode(ctrl);
+            bool topDown = mode == CharacterMode.TopDown;
             var name = ctrl.name;
             var go = new GameObject(name);
             Undo.RegisterCreatedObjectUndo(go, "Create BoneToPix Character");
@@ -43,15 +69,25 @@ namespace BoneToPix.Editor
 
             var anim = go.AddComponent<Animator>();
             anim.runtimeAnimatorController = ctrl;
+            go.AddComponent<BoneToPixAnimator>();
 
             var rb = go.AddComponent<Rigidbody2D>();
             rb.freezeRotation = true;
             rb.interpolation = RigidbodyInterpolation2D.Interpolate;
             rb.collisionDetectionMode = CollisionDetectionMode2D.Continuous;
+            if (topDown) rb.gravityScale = 0f;
 
-            var col = go.AddComponent<CapsuleCollider2D>();
-            if (sprite != null)
+            if (topDown)
             {
+                // Only the feet collide, so the character can walk "behind" things.
+                var feet = go.AddComponent<CircleCollider2D>();
+                float w = sprite != null ? sprite.bounds.size.x : 1f;
+                feet.radius = Mathf.Max(0.05f, w * 0.18f);
+                feet.offset = new Vector2(0f, feet.radius);
+            }
+            else if (sprite != null)
+            {
+                var col = go.AddComponent<CapsuleCollider2D>();
                 // Pivot is at the feet: collider sits on top of it, a bit narrower than the sprite.
                 var b = sprite.bounds;
                 float h = b.max.y; // from the feet up
@@ -59,16 +95,20 @@ namespace BoneToPix.Editor
                 col.size = new Vector2(w, h * 0.95f);
                 col.offset = new Vector2(0f, h * 0.95f * 0.5f);
             }
+            else go.AddComponent<CapsuleCollider2D>();
 
             go.AddComponent<BoneToPixEventReceiver>();
-            go.AddComponent<BoneToPixBlobShadow>();
+            var shadow = go.AddComponent<BoneToPixBlobShadow>();
+            if (topDown) shadow.findGround = false; // no floor collider below: keep the shadow at the feet
 
-            var controller = FindType("PlayerController2D");
+            var controllerName = topDown ? "TopDownController2D" : "PlayerController2D";
+            var controller = FindType(controllerName);
             if (controller != null) go.AddComponent(controller);
-            else Debug.LogWarning("BoneToPix: PlayerController2D script not found in the project; character will not move.");
+            else Debug.LogWarning($"BoneToPix: {controllerName} script not found in the project; character will not move.");
+            Debug.Log($"BoneToPix: created '{name}' as a {(topDown ? "top-down" : "platformer")} character.");
 
             go.transform.position = Vector3.zero;
-            EnsureGround();
+            if (!topDown) EnsureGround();
             EnsureCamera(go.transform);
             EnsureLights(go.transform);
             return go;

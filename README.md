@@ -98,6 +98,23 @@ Sprite'lar `Assets/...` altına düştüğünde importer otomatik olarak:
 
 Karaktere `SpriteRenderer` + `Animator` (oluşan controller) ekle; olaylar için `BoneToPixEventReceiver`. Sola bakış için `flipX` kullan.
 
+### Hazır karakter + otomatik animasyon atama
+Oluşan `<karakter>.controller`'a sağ tık ▸ **BoneToPix ▸ Create Character in Scene**:
+- Klip isimlerinde yukarı/aşağı yön varsa (`idle_s`, `run_ne`…) **top-down**, yoksa **platformer** kurulur
+  (zorlamak için *Create Platformer Character* / *Create Top-Down Character*).
+- **`BoneToPixAnimator`**: klip isimlerini `animasyon_yön` diye ayırır, kategorilere ayırır
+  (`idle`, `move` = run/walk/jog, `attack`, `jump`, `fall`, `hurt`, `death`) ve bakış vektörüne en yakın yönü oynatır.
+  Eksik yönler `flipX` ile aynalanır (sadece `e` varsa `w` otomatik). Yön değişince adım fazı korunur. Elle geçiş (transition) gerekmez.
+  ```csharp
+  anims.Play("move", velocity);           // kategori veya tam isim
+  anims.Play("attack", facing, restart: true);
+  if (anims.IsFinished()) ...
+  ```
+- **`TopDownController2D`** (top-down/izometrik): WASD/oklar/stick 8 yön, Shift = yürü (walk klibi varsa),
+  J / sol tık = saldırı (attack klibi varsa, biterken hareket kilitli), yerçekimi 0, ayakta küçük çember collider.
+  İzometrik için `verticalSpeedScale` ≈ 0.5–0.7.
+- **`PlayerController2D`** (yandan): A/D koş, Space zıpla, J saldır; havadayken jump/fall klipleri varsa onları oynatır.
+
 ## Örnek `bonetopix.toml`
 
 ```toml
