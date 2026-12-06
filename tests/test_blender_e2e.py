@@ -37,7 +37,11 @@ def test_demo_build(tmp_path):
                        env=env, capture_output=True, text=True)
     assert r.returncode == 0, r.stdout + r.stderr
     m = json.loads((demo / "build/sprites/demo.bonetopix.json").read_text())
-    assert {c["name"] for c in m["clips"]} == {"idle_right", "idle_front", "attack_right", "attack_front"}
+    assert {c["name"] for c in m["clips"]} == {"idle_right", "idle_front", "walk_right", "walk_front",
+                                              "attack_right", "attack_front"}
+    walk = next(c for c in m["clips"] if c["name"] == "walk_right")
+    # root motion removed (1.2 m per 1 s cycle) and the duplicate loop frame skipped: 24 frames / step 2 = 12
+    assert abs(walk["moveSpeed"] - 1.2) < 0.05 and len(walk["frames"]) == 12 and walk["fps"] == 12
     attack = next(c for c in m["clips"] if c["name"] == "attack_right")
     assert attack["events"] == [{"frame": 5, "name": "hit"}] and not attack["loop"]
     assert 2 <= len(m["palette"]) <= 12

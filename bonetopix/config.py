@@ -29,16 +29,22 @@ class Animation:
     action: str                 # Blender action name
     name: str = ""              # clip name in Unity (default: action name lowercased)
     loop: bool = True
-    fps: float = 12.0           # playback fps of the *sprite* clip
+    fps: float = 0.0            # playback fps of the sprite clip; 0 = auto (scene fps / frame_step = real speed)
     frame_step: int = 2         # render every Nth Blender frame (Dead Cells-like "on twos")
     frame_start: int | None = None
     frame_end: int | None = None
+    in_place: str = "auto"      # auto | on | off: remove forward travel (root motion) from the render
+    drop_duplicate_last: bool = True  # loops: skip the last frame when it repeats the first pose
 
     def __post_init__(self):
         if not self.name:
             self.name = self.action.lower().replace(" ", "_")
         if self.frame_step < 1:
             raise ConfigError(f"animation '{self.name}': frame_step must be >= 1")
+        if self.fps < 0:
+            raise ConfigError(f"animation '{self.name}': fps must be >= 0 (0 = auto)")
+        if self.in_place not in ("auto", "on", "off"):
+            raise ConfigError(f"animation '{self.name}': in_place must be auto | on | off")
 
 
 @dataclass
@@ -49,6 +55,8 @@ class BlenderSettings:
     target: str = ""                    # object that receives the actions (armature). empty = active object
     frame_objects: list[str] = field(default_factory=list)  # objects used for auto-framing (empty = all visible meshes)
     view_transform: str = "Standard"    # keep colors exact for palette mapping
+    lighting: str = "flat"              # flat: uniform white light (true texture colours, light it in Unity)
+                                        # scene: use the lights of the .blend
 
 
 @dataclass
@@ -195,6 +203,8 @@ def validate(cfg: Config) -> None:
         raise ConfigError("[camera].pixels_per_unit must be > 0")
     if (c.sprite_width == 0) != (c.sprite_height == 0):
         raise ConfigError("[camera] set both sprite_width and sprite_height, or neither (auto)")
+    if cfg.blender.lighting not in ("flat", "scene"):
+        raise ConfigError("[blender].lighting must be flat | scene")
     if p.downscale not in ("mode", "average", "nearest"):
         raise ConfigError("[pixel].downscale must be mode | average | nearest")
     if p.outline not in ("none", "outer", "inner"):

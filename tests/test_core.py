@@ -176,3 +176,9 @@ def test_process_stage_end_to_end(tmp_path):
     dst = export_to_unity(cfg, log=lambda *_: None)
     names = sorted(p.name for p in dst.iterdir())
     assert names == ["t.bonetopix.json", "t_palette.hex", "t_run_right.png", "t_run_right_n.png"]
+
+
+def test_auto_outline_stays_dark_with_light_palette():
+    light = Palette(np.array([(0.9, 0.8, 0.7), (0.5, 0.6, 0.9)]))
+    out = px.pixelize(hi_square(color=(0.5, 0.6, 0.9)), 4, palette=light, outline="outer", orphans=0)
+    assert out[3, 1, :3].max() < 0.4   # outline pixel is dark even though the palette has no dark colour

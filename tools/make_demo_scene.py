@@ -63,17 +63,23 @@ scene.world = bpy.data.worlds.new("World")
 scene.world.color = (0.3, 0.3, 0.3)
 
 
-def action(name, keys, markers=()):
+def action(name, keys, markers=(), travel=0.0):
     act = bpy.data.actions.new(name)
     rig.animation_data_create()
     rig.animation_data.action = act
     pb = rig.pose.bones["arm"]
     pb.rotation_mode = "XYZ"
+    f_last = keys[-1][0]
     for f, angle, bob in keys:
         pb.rotation_euler = (math.radians(angle), 0, 0)
         pb.keyframe_insert("rotation_euler", frame=f)
-        rig.pose.bones["body"].location = (0, bob, 0)
+        # bone-local Z of the upright "body" bone is world -Y (= forward for this character)
+        rig.pose.bones["body"].location = (0, bob, travel * (f - 1) / (f_last - 1))
         rig.pose.bones["body"].keyframe_insert("location", frame=f)
+    if travel:
+        for fc in getattr(act, "fcurves", []) or []:
+            for kp in fc.keyframe_points:
+                kp.interpolation = "LINEAR"
     for f, n in markers:
         act.pose_markers.new(n).frame = f
     act.use_fake_user = True
@@ -81,6 +87,9 @@ def action(name, keys, markers=()):
 
 
 action("Idle", [(1, -10, 0), (12, 10, 0.03), (24, -10, 0)])
+# Not in place on purpose (like a Mixamo run without "In Place"): moves 1.2 m forward per cycle,
+# and the last frame repeats the first pose.
+action("Walk", [(1, -30, 0), (7, 0, 0.04), (13, 30, 0), (19, 0, 0.04), (25, -30, 0)], travel=1.2)
 action("Attack", [(1, -60, 0), (6, 80, 0), (12, 0, 0)], markers=[(6, "hit")])
 rig.animation_data.action = None
 bpy.ops.wm.save_as_mainfile(filepath=bpy.path.abspath(out) if out.startswith("//") else __import__("os").path.abspath(out))

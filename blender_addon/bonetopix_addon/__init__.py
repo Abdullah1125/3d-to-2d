@@ -44,7 +44,12 @@ class BTP_Anim(bpy.types.PropertyGroup):
     action: StringProperty(name="Action")
     clip: StringProperty(name="Clip name", description="Unity clip name (empty = action name)")
     loop: BoolProperty(name="Loop", default=True)
-    fps: FloatProperty(name="FPS", default=12.0, min=1.0, max=60.0)
+    fps: FloatProperty(name="FPS", default=0.0, min=0.0, max=60.0,
+                       description="Sprite clip speed. 0 = auto (scene fps / step, i.e. the real speed)")
+    in_place: EnumProperty(name="In place", default="auto",
+                           items=[("auto", "Auto", "Remove forward travel if the animation moves"),
+                                  ("on", "On", "Always remove forward travel"),
+                                  ("off", "Off", "Keep root motion in the sprites")])
     frame_step: IntProperty(name="Step", default=2, min=1, max=12,
                             description="Render every Nth frame (2 = animate on twos)")
 
@@ -62,6 +67,9 @@ class BTP_Settings(bpy.types.PropertyGroup):
                               description="A folder inside your Unity project's Assets (optional)")
     engine: EnumProperty(name="Engine", items=[("BLENDER_EEVEE", "EEVEE", ""), ("CYCLES", "Cycles", ""),
                                                ("BLENDER_WORKBENCH", "Workbench", "")], default="BLENDER_EEVEE")
+    lighting: EnumProperty(name="Lighting", default="flat",
+                           items=[("flat", "Flat (texture colours)", "Even white light; add lighting in Unity with normal maps"),
+                                  ("scene", "Scene lights", "Use the lights in this .blend")])
     samples: IntProperty(name="Samples", default=16, min=1, max=1024)
     pixels_per_unit: FloatProperty(name="Pixels / meter", default=32.0, min=1.0)
     supersample: IntProperty(name="Supersample", default=8, min=1, max=16)
@@ -87,12 +95,14 @@ def _abs(p: str) -> str:
 
 
 def settings_to_dict(s: BTP_Settings) -> dict:
-    anims = [{"action": a.action, "name": a.clip or "", "loop": a.loop, "fps": a.fps, "frame_step": a.frame_step}
+    anims = [{"action": a.action, "name": a.clip or "", "loop": a.loop, "fps": a.fps, "frame_step": a.frame_step,
+              "in_place": a.in_place}
              for a in s.animations if a.enabled and a.action]
     dirs = [{"name": d.name, "yaw": d.yaw} for d in s.directions] or [{"name": "right", "yaw": -90.0}]
     return {
         "project": {"name": s.name, "blend_file": bpy.data.filepath or "unsaved.blend"},
-        "blender": {"engine": s.engine, "samples": s.samples, "target": s.target.name if s.target else ""},
+        "blender": {"engine": s.engine, "samples": s.samples, "target": s.target.name if s.target else "",
+                    "lighting": s.lighting},
         "camera": {"pixels_per_unit": s.pixels_per_unit, "supersample": s.supersample, "elevation": s.elevation,
                    "margin": s.margin, "directions": dirs},
         "pixel": {"downscale": s.downscale, "palette": _abs(s.palette) or "auto", "palette_size": s.palette_size,
@@ -284,11 +294,11 @@ class BTP_OT_import_fbx(bpy.types.Operator):
         for a in s.animations:
             low = a.action.lower()
             if "idle" in low:
-                a.fps, a.frame_step = 8.0, 3
+                a.fps, a.frame_step = 0.0, 3
             elif any(k in low for k in ("run", "walk", "jog", "sprint")):
-                a.fps, a.frame_step = 12.0, 2
+                a.fps, a.frame_step = 0.0, 2
             elif any(k in low for k in ("attack", "hit", "jump", "death", "die", "slash", "punch", "kick")):
-                a.loop, a.fps, a.frame_step = False, 12.0, 2
+                a.loop, a.fps, a.frame_step = False, 0.0, 2
         self.report({"INFO"}, f"Rig '{target.name}', actions: {', '.join(a.name for a in imported) or '-'}")
         return {"FINISHED"}
 
@@ -481,6 +491,7 @@ class BTP_PT_main(bpy.types.Panel):
             r = box.row(align=True)
             r.prop(a, "frame_step")
             r.prop(a, "fps")
+            box.prop(a, "in_place")
 
         L.label(text="Directions")
         row = L.row()
@@ -508,7 +519,7 @@ class BTP_PT_render(bpy.types.Panel):
     def draw(self, context):
         s = context.scene.bonetopix
         col = self.layout.column(align=True)
-        for p in ("engine", "samples", "pixels_per_unit", "supersample", "elevation", "margin"):
+        for p in ("engine", "samples", "lighting", "pixels_per_unit", "supersample", "elevation", "margin"):
             col.prop(s, p)
 
 

@@ -35,6 +35,7 @@ namespace BoneToPix.Editor
             public string direction;
             public bool loop = true;
             public float fps = 12;
+            public float moveSpeed; // in-game speed (units/s) matching the baked root motion; 0 = in place
             public string texture;
             public string normalTexture;
             public Rect[] frames = Array.Empty<Rect>();

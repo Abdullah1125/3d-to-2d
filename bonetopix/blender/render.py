@@ -22,6 +22,7 @@ from ..process import RAW_MANIFEST
 
 CAM_NAME = "BTP_Camera"
 NORMAL_MAT = "BTP_NormalPass"
+FLAT_WORLD = "BTP_FlatLight"
 
 Progress = Callable[[int, int, str], None]
 
@@ -64,6 +65,8 @@ def preserved_scene(scene: bpy.types.Scene) -> Iterator[None]:
     }
     vl = bpy.context.view_layer
     saved_override = vl.material_override
+    saved_world = scene.world
+    saved_light_hide = {o.name: o.hide_render for o in scene.objects if o.type == "LIGHT"}
     target_actions = {}
     for ob in scene.objects:
         if ob.animation_data:
@@ -80,6 +83,14 @@ def preserved_scene(scene: bpy.types.Scene) -> Iterator[None]:
         vs.view_transform, vs.look = saved["vt"], saved["look"]
         vs.exposure, vs.gamma = saved["exp"], saved["gamma"]
         vl.material_override = saved_override
+        scene.world = saved_world
+        for name, hide in saved_light_hide.items():
+            ob = scene.objects.get(name)
+            if ob is not None:
+                ob.hide_render = hide
+        flat = bpy.data.worlds.get(FLAT_WORLD)
+        if flat is not None and flat.users == 0:
+            bpy.data.worlds.remove(flat)
         for name, (act, slot) in target_actions.items():
             ob = scene.objects.get(name)
             if ob and ob.animation_data:
@@ -212,6 +223,101 @@ def events_for(action: bpy.types.Action, frames: list[int]) -> list[dict]:
     return out
 
 
+# ---------------------------------------------------------------- per-animation analysis
+
+
+ROOT_HINTS = ("hips", "pelvis", "root", "cog", "body")
+
+
+def root_point(target) -> Vector:
+    """World position that represents where the character 'is' (root/hips bone head)."""
+    if target.type != "ARMATURE" or not target.pose.bones:
+        return target.matrix_world.translation.copy()
+    roots = [pb for pb in target.pose.bones if pb.parent is None]
+    pick = next((pb for pb in roots for h in ROOT_HINTS if h in pb.name.lower()), None)
+    if pick is None:
+        pick = next((pb for pb in target.pose.bones for h in ROOT_HINTS if h in pb.name.lower()), roots[0])
+    return target.matrix_world @ pick.head
+
+
+def _bone_heads(target) -> list[Vector]:
+    if target.type != "ARMATURE":
+        return [target.matrix_world.translation.copy()]
+    mw = target.matrix_world
+    return [mw @ pb.head for pb in target.pose.bones] + [mw @ pb.tail for pb in target.pose.bones]
+
+
+class AnimPlan:
+    """Frames to render plus the horizontal 'travel' to cancel for an animation."""
+
+    def __init__(self, anim: Animation, action, frames: list[int], travel: Vector, span: tuple[int, int],
+                 fps: float, dropped_last: bool):
+        self.anim, self.action, self.frames = anim, action, frames
+        self.travel, self.span, self.fps, self.dropped_last = travel, span, fps, dropped_last
+
+    def drift(self, frame: int) -> Vector:
+        f0, f1 = self.span
+        if self.travel.length == 0.0 or f1 == f0:
+            return Vector((0.0, 0.0, 0.0))
+        return self.travel * ((frame - f0) / (f1 - f0))
+
+    @property
+    def move_speed(self) -> float:
+        """Units/second the character must move in-game so the feet do not slide."""
+        f0, f1 = self.span
+        if self.travel.length == 0.0 or f1 == f0:
+            return 0.0
+        return self.travel.length / ((f1 - f0) / self.anim.frame_step / self.fps)
+
+
+def plan_animation(anim: Animation, scene, target) -> AnimPlan:
+    action = bpy.data.actions[anim.action]
+    apply_action(target, action)
+    frames = frames_for(anim, action)
+    f0, f1 = frames[0], (anim.frame_end if anim.frame_end is not None else int(round(action.frame_range[1])))
+
+    scene.frame_set(f0)
+    p0, heads0 = root_point(target), _bone_heads(target)
+    scene.frame_set(f1)
+    p1, heads1 = root_point(target), _bone_heads(target)
+    travel = p1 - p0
+    travel.z = 0.0  # never cancel vertical motion (jumps, crouches)
+    mode = anim.in_place
+    if mode == "off" or (mode == "auto" and travel.length < 0.25):
+        travel = Vector((0.0, 0.0, 0.0))
+
+    dropped = False
+    if anim.loop and anim.drop_duplicate_last and len(frames) > 2 and frames[-1] == f1:
+        diff = max(((b - travel) - a).length for a, b in zip(heads0, heads1))
+        if diff < 0.01:  # last pose == first pose (+ travel): it would show twice per cycle
+            frames = frames[:-1]
+            dropped = True
+
+    fps = anim.fps or (scene.render.fps / scene.render.fps_base / anim.frame_step)
+    return AnimPlan(anim, action, frames, travel, (f0, f1), fps, dropped)
+
+
+def use_flat_lighting(scene) -> None:
+    """Uniform white environment, scene lights off: diffuse colour == texture colour."""
+    w = bpy.data.worlds.get(FLAT_WORLD) or bpy.data.worlds.new(FLAT_WORLD)
+    if hasattr(w, "use_nodes") and not w.use_nodes:
+        w.use_nodes = True
+    w.color = (1.0, 1.0, 1.0)
+    nt = w.node_tree
+    if nt is not None:
+        bg = next((n for n in nt.nodes if n.type == "BACKGROUND"), None)
+        if bg is None:
+            bg = nt.nodes.new("ShaderNodeBackground")
+            out = next((n for n in nt.nodes if n.type == "OUTPUT_WORLD"), None) or nt.nodes.new("ShaderNodeOutputWorld")
+            nt.links.new(bg.outputs[0], out.inputs[0])
+        bg.inputs["Color"].default_value = (1.0, 1.0, 1.0, 1.0)
+        bg.inputs["Strength"].default_value = 1.0
+    scene.world = w
+    for o in scene.objects:
+        if o.type == "LIGHT":
+            o.hide_render = True
+
+
 # ---------------------------------------------------------------- camera maths
 
 
@@ -226,7 +332,7 @@ def camera_basis(d: Direction, elevation_deg: float) -> tuple[Vector, Vector, Ve
     return f, r, u
 
 
-def measure_bounds(cfg: Config, scene, target, anchor: Vector) -> tuple[float, float, float, float]:
+def measure_bounds(cfg: Config, scene, target, anchor: Vector, plans: list[AnimPlan]) -> tuple[float, float, float, float]:
     """Max extent (in camera right/up units relative to anchor) over all anims, frames, directions."""
     obs = framing_objects(cfg, scene)
     if not obs:
@@ -234,11 +340,11 @@ def measure_bounds(cfg: Config, scene, target, anchor: Vector) -> tuple[float, f
     bases = [camera_basis(d, cfg.camera.elevation) for d in cfg.camera.directions]
     umin = vmin = math.inf
     umax = vmax = -math.inf
-    for anim in cfg.animations:
-        action = bpy.data.actions[anim.action]
-        apply_action(target, action)
-        for fr in frames_for(anim, action):
+    for plan in plans:
+        apply_action(target, plan.action)
+        for fr in plan.frames:
             scene.frame_set(fr)
+            here = anchor + plan.drift(fr)
             dg = bpy.context.evaluated_depsgraph_get()
             pts = []
             for ob in obs:
@@ -247,18 +353,18 @@ def measure_bounds(cfg: Config, scene, target, anchor: Vector) -> tuple[float, f
                 pts.extend(mw @ Vector(c) for c in ev.bound_box)
             for _, r, u in bases:
                 for p in pts:
-                    q = p - anchor
+                    q = p - here
                     a, b = q.dot(r), q.dot(u)
                     umin, umax, vmin, vmax = min(umin, a), max(umax, a), min(vmin, b), max(vmax, b)
     return umin, umax, vmin, vmax
 
 
-def sprite_layout(cfg: Config, scene, target, anchor: Vector) -> tuple[int, int, float, float]:
+def sprite_layout(cfg: Config, scene, target, anchor: Vector, plans: list[AnimPlan]) -> tuple[int, int, float, float]:
     """(width, height, pivot_x, pivot_y) in sprite pixels; pivot measured from bottom-left."""
     c = cfg.camera
     if c.sprite_width and c.sprite_height:
         return c.sprite_width, c.sprite_height, c.pivot[0] * c.sprite_width, c.pivot[1] * c.sprite_height
-    umin, umax, vmin, vmax = measure_bounds(cfg, scene, target, anchor)
+    umin, umax, vmin, vmax = measure_bounds(cfg, scene, target, anchor, plans)
     ppu, m = c.pixels_per_unit, c.margin
     px = math.ceil(max(0.0, -umin) * ppu) + m
     py = math.ceil(max(0.0, -vmin) * ppu) + m
@@ -344,26 +450,33 @@ def render_all(cfg: Config, progress: Progress = _noop) -> Path:
     with preserved_scene(scene):
         target = get_target(cfg, scene)
         anchor = target.matrix_world.translation.copy()
-        w, h, pvx, pvy = sprite_layout(cfg, scene, target, anchor)
+        plans = [plan_animation(anim, scene, target) for anim in cfg.animations]
+        for pl in plans:
+            notes = []
+            if pl.travel.length:
+                notes.append(f"root motion removed ({pl.travel.length:.2f} m, move at {pl.move_speed:.2f} u/s)")
+            if pl.dropped_last:
+                notes.append("duplicate loop frame skipped")
+            progress(0, 1, f"{pl.anim.name}: {len(pl.frames)} frames @ {pl.fps:g} fps" +
+                     (f" - {'; '.join(notes)}" if notes else ""))
+        w, h, pvx, pvy = sprite_layout(cfg, scene, target, anchor, plans)
         progress(0, 1, f"sprite cell {w}x{h}px, pivot ({pvx:.1f}, {pvy:.1f})")
         configure_render(scene, cfg, w, h)
+        if cfg.blender.lighting == "flat":
+            use_flat_lighting(scene)
         cam = make_camera(scene)
         vl = bpy.context.view_layer
         passes = ["color"] + (["normal"] if cfg.pixel.normal_map else [])
 
-        plan = []
-        for anim in cfg.animations:
-            action = bpy.data.actions[anim.action]
-            plan.append((anim, action, frames_for(anim, action)))
-        total = sum(len(fr) for _, _, fr in plan) * len(cfg.camera.directions) * len(passes)
+        total = sum(len(pl.frames) for pl in plans) * len(cfg.camera.directions) * len(passes)
         done = 0
 
         manifest_anims = []
-        for anim, action, frames in plan:
+        for pl in plans:
+            anim, action, frames = pl.anim, pl.action, pl.frames
             apply_action(target, action)
             dirs_out = []
             for d in cfg.camera.directions:
-                place_camera(cam, d, cfg, anchor, w, h, (pvx, pvy))
                 files = {"color": [], "normal": []}
                 for pas in passes:
                     if pas == "normal":
@@ -374,6 +487,7 @@ def render_all(cfg: Config, progress: Progress = _noop) -> Path:
                         set_view_transform(scene, cfg.blender.view_transform)
                     for i, fr in enumerate(frames):
                         scene.frame_set(fr)
+                        place_camera(cam, d, cfg, anchor + pl.drift(fr), w, h, (pvx, pvy))
                         rel = f"{anim.name}/{d.name}/{pas[0]}_{i:04d}.png"
                         render_file(scene, raw_dir / rel)
                         files[pas].append(rel)
@@ -382,8 +496,9 @@ def render_all(cfg: Config, progress: Progress = _noop) -> Path:
                 vl.material_override = None
                 dirs_out.append({"name": d.name, "yaw": d.yaw, **files})
             manifest_anims.append({
-                "name": anim.name, "action": anim.action, "loop": anim.loop, "fps": anim.fps,
+                "name": anim.name, "action": anim.action, "loop": anim.loop, "fps": pl.fps,
                 "frames": frames, "events": events_for(action, frames), "directions": dirs_out,
+                "move_speed": round(pl.move_speed, 4),
             })
 
     manifest = {

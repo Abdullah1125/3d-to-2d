@@ -189,6 +189,9 @@ namespace BoneToPix.Editor
                 WriteController($"{dir}/{m.name}.controller", m, built);
             AssetDatabase.SaveAssets();
             Debug.Log($"BoneToPix: imported '{m.name}' ({built.Count} clips) from {manifestPath}");
+            foreach (var c in m.clips.Where(c => c.moveSpeed > 0f))
+                Debug.Log($"BoneToPix: '{c.name}' was baked in place; move the character at {c.moveSpeed:0.##} units/s " +
+                          "(PlayerController2D > Run Speed) so the feet do not slide.");
         }
 
         static void EnsureTextureReady(string texPath, BoneToPixManifest m, BoneToPixManifest.Clip c, string dir)

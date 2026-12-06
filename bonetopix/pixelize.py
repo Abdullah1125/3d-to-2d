@@ -179,6 +179,24 @@ def _neighbour_mean(img: np.ndarray, mask: np.ndarray) -> np.ndarray:
     return acc / np.maximum(cnt, 1.0)
 
 
+def snap_dark(rgb: np.ndarray, palette: Palette, tolerance: float = 0.08) -> np.ndarray:
+    """Snap outline colours to the palette, but only to entries that are at least as dark.
+
+    A flat-lit character often has no dark colours in its palette; snapping blindly
+    would turn the outline light. Pixels with no dark-enough entry keep their colour.
+    """
+    from .palette import srgb_to_oklab
+    lab = srgb_to_oklab(rgb)
+    out = rgb.copy()
+    for i in range(len(rgb)):
+        ok = palette.lab[:, 0] <= lab[i, 0] + tolerance
+        if ok.any():
+            cand = np.nonzero(ok)[0]
+            d = ((palette.lab[cand] - lab[i]) ** 2).sum(-1)
+            out[i] = palette.colors[cand[d.argmin()]]
+    return out
+
+
 def add_outline(img: np.ndarray, mode: str, color: str, palette: Palette | None,
                 darken: float = 0.35) -> np.ndarray:
     if mode == "none":
@@ -198,7 +216,7 @@ def add_outline(img: np.ndarray, mode: str, color: str, palette: Palette | None,
     if color == "auto":
         rgb = base[ring] * darken
         if palette is not None:
-            rgb = palette.snap(rgb)
+            rgb = snap_dark(rgb, palette)
     else:
         rgb = np.broadcast_to(parse_hex_color(color), (int(ring.sum()), 3))
     out[ring, :3] = rgb

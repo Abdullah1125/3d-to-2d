@@ -34,6 +34,10 @@ frame_step = 3
 frame_end = 23
 
 [[animations]]
+action = "Walk"
+frame_step = 2   # fps = 0 (auto): 24 fps scene / 2 = 12 fps, root motion removed automatically
+
+[[animations]]
 action = "Attack"
 loop = false
 fps = 12

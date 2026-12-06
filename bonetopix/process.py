@@ -97,6 +97,7 @@ def process(cfg: Config, log: Log = _print) -> Path:
                 "normalTexture": "",
                 "frames": rects,
                 "events": anim.get("events", []),
+                "moveSpeed": float(anim.get("move_speed", 0.0)),
             }
             if normals:
                 nsheet, _ = pack(normals, cfg.export.max_columns, cfg.export.padding)
