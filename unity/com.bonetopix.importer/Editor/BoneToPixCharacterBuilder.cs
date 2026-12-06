@@ -198,12 +198,13 @@ namespace BoneToPix.Editor
             var follow = FindType("CameraFollow2D");
             if (follow == null) return;
             var comp = cam.GetComponent(follow) ?? Undo.AddComponent(cam.gameObject, follow);
-            var field = follow.GetField("target");
-            if (field != null)
-            {
-                Undo.RecordObject(comp, "Set Camera Target");
-                field.SetValue(comp, target);
-            }
+            Undo.RecordObject(comp, "Set Camera Target");
+            follow.GetField("target")?.SetValue(comp, target);
+            // pixel snapping only makes sense for point-filtered pixel art
+            var sr = target.GetComponent<SpriteRenderer>();
+            var snap = follow.GetField("pixelsPerUnit");
+            if (snap != null && sr != null && sr.sprite != null)
+                snap.SetValue(comp, sr.sprite.texture.filterMode == FilterMode.Point ? sr.sprite.pixelsPerUnit : 0f);
         }
 
         static Type FindType(string typeName, bool byFullName = false) =>

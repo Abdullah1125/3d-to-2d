@@ -30,8 +30,15 @@ namespace BoneToPix.Editor
             if (m == null) return;
             var ti = (TextureImporter)assetImporter;
 
-            ti.mipmapEnabled = false;
-            ti.filterMode = m.IsSmooth ? FilterMode.Bilinear : FilterMode.Point;
+            // Pixel art: point, no mips (crisp). HD/toon: mipmaps + trilinear, otherwise the sprite
+            // aliases into jagged "pixels" whenever it is drawn smaller than its texture.
+            ti.mipmapEnabled = m.IsSmooth;
+            ti.filterMode = m.IsSmooth ? FilterMode.Trilinear : FilterMode.Point;
+            if (m.IsSmooth)
+            {
+                ti.mipmapFilter = TextureImporterMipFilter.KaiserFilter; // sharper than box
+                ti.anisoLevel = 1;
+            }
             ti.textureCompression = TextureImporterCompression.Uncompressed;
             ti.wrapMode = TextureWrapMode.Clamp;
             ti.npotScale = TextureImporterNPOTScale.None;

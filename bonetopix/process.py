@@ -84,7 +84,9 @@ def process(cfg: Config, log: Log = _print) -> Path:
                 if p.normal_map and hn is not None:
                     normals.append(px.process_normals(hn, s, lo, p))
 
-            sheet, rects = pack(frames, cfg.export.max_columns, cfg.export.padding)
+            # mipmapped (HD/toon) sheets need room so smaller mip levels do not bleed between frames
+            pad = cfg.export.padding if p.style == "pixel" else max(cfg.export.padding, 8)
+            sheet, rects = pack(frames, cfg.export.max_columns, pad)
             tex = f"{cfg.name}_{clip}.png"
             save_rgba(out_dir / tex, sheet)
             entry = {
@@ -100,7 +102,7 @@ def process(cfg: Config, log: Log = _print) -> Path:
                 "moveSpeed": float(anim.get("move_speed", 0.0)),
             }
             if normals:
-                nsheet, _ = pack(normals, cfg.export.max_columns, cfg.export.padding)
+                nsheet, _ = pack(normals, cfg.export.max_columns, pad)
                 entry["normalTexture"] = f"{cfg.name}_{clip}_n.png"
                 save_rgba(out_dir / entry["normalTexture"], nsheet)
             if cfg.export.preview_gif:
