@@ -74,6 +74,7 @@ class CameraSettings:
 @dataclass
 class PixelSettings:
     style: str = "pixel"                # pixel: crisp pixel art | smooth: regular HD sprite (soft edges, full colour)
+                                        # toon: drawn/cartoon look - ink lines + cel shading, soft edges
     downscale: str = "mode"             # mode | average | nearest
     alpha_threshold: float = 0.5        # subpixel coverage needed for a pixel to be opaque
     palette: str = "auto"               # "auto", "none" or path to .hex/.gpl/.png palette
@@ -83,6 +84,14 @@ class PixelSettings:
     remove_orphans: int = 1             # drop opaque islands of <= N pixels (0 = off)
     despeckle: bool = True              # replace lone pixels surrounded by one colour
     normal_map: bool = True             # export *_n.png normal maps for Unity 2D lights
+    # --- toon style ---
+    toon_bands: int = 3                 # number of flat shading tones (1 = no shading)
+    toon_light: list[float] = field(default_factory=lambda: [-0.5, 0.6, 0.6])  # camera space: x right, y up, z to viewer
+    toon_shadow_color: str = "#8a84b4"  # tint of the darkest tone (multiplied with the texture)
+    line_width: float = 2.0             # ink line width in output pixels (0 = no lines)
+    line_color: str = "#1c1622"
+    crease_threshold: float = 0.45      # 0..2: normal change that draws an inner line (lower = more lines)
+    depth_threshold: float = 0.08       # metres of depth jump that draws a line (arm in front of body)
 
 
 @dataclass
@@ -204,8 +213,15 @@ def validate(cfg: Config) -> None:
         raise ConfigError("[camera].pixels_per_unit must be > 0")
     if (c.sprite_width == 0) != (c.sprite_height == 0):
         raise ConfigError("[camera] set both sprite_width and sprite_height, or neither (auto)")
-    if p.style not in ("pixel", "smooth"):
-        raise ConfigError("[pixel].style must be pixel | smooth")
+    if p.style not in ("pixel", "smooth", "toon"):
+        raise ConfigError("[pixel].style must be pixel | smooth | toon")
+    if p.style == "toon":
+        if p.toon_bands < 1:
+            raise ConfigError("[pixel].toon_bands must be >= 1")
+        if len(p.toon_light) != 3:
+            raise ConfigError("[pixel].toon_light must be [x, y, z]")
+        if p.line_width < 0:
+            raise ConfigError("[pixel].line_width must be >= 0")
     if cfg.blender.lighting not in ("flat", "scene"):
         raise ConfigError("[blender].lighting must be flat | scene")
     if p.downscale not in ("mode", "average", "nearest"):

@@ -202,3 +202,38 @@ def test_smooth_config_needs_no_palette():
     assert cfg.pixel.style == "smooth"
     with pytest.raises(C.ConfigError):
         C.from_dict({**MIN, "pixel": {"style": "fancy"}})
+
+
+def _toon_inputs(s=4):
+    hi = hi_square(s, color=(0.9, 0.6, 0.3))
+    n = np.zeros_like(hi)
+    n[..., :3] = (0.5, 0.5, 1.0)
+    n[..., 3] = hi[..., 3]
+    n[:, :6 * s // 2, :3] = (0.0, 0.5, 0.5)   # left half faces left (normal -X): crease in the middle
+    d = np.full_like(hi, 0.5)
+    return hi, n, d
+
+
+def test_toon_draws_ink_and_cel_tones():
+    s = 4
+    hi, n, d = _toon_inputs(s)
+    st = C.PixelSettings(style="toon", line_width=1.0, line_color="#000000", toon_bands=2)
+    out = px.process_frame(hi, s, st, None, n, d)
+    assert out.shape == (8, 8, 4)
+    assert out[3, 1, 3] > 0 and out[3, 1, :3].max() < 0.25        # outer ink line
+    assert out[3, 2, :3].max() < 0.5                                # crease/silhouette ink inside the edge
+    lit, shade = out[4, 4, :3], out[4, 3, :3]
+    assert not np.allclose(lit, shade)                              # two different cel tones
+
+
+def test_toon_depth_line_for_overlaps():
+    s = 4
+    hi, n, d = _toon_inputs(s)
+    n[..., :3] = (0.5, 0.5, 1.0)                 # same normal everywhere: no crease...
+    d[:, :4 * s] = 0.6                           # ...but a depth jump in the middle
+    st = C.PixelSettings(style="toon", line_width=1.0, line_color="#000000", toon_bands=1)
+    out = px.process_frame(hi, s, st, None, n, d, (98.0, 102.0))
+    assert out[4, 3:5, :3].mean(-1).min() < 0.3  # ink where depth jumps
+    st_no_depth = C.PixelSettings(style="toon", line_width=1.0, line_color="#000000", toon_bands=1)
+    out2 = px.process_frame(hi, s, st_no_depth, None, n, None)
+    assert out2[4, 3:5, :3].mean(-1).min() > 0.5  # without depth there is no line there

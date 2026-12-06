@@ -290,11 +290,84 @@ def smooth_normals(hi_normal: np.ndarray, s: int, color_result: np.ndarray) -> n
     return n
 
 
+# ---------------------------------------------------------------- toon (drawn) style
+
+
+def _dilate_radius(mask: np.ndarray, r: int) -> np.ndarray:
+    for i in range(max(0, r)):
+        mask = dilate(mask, N8 if i % 2 else N4)  # alternate -> roughly round brush
+    return mask
+
+
+def toon(hi: np.ndarray, hi_normal: np.ndarray, hi_depth: np.ndarray | None, s: int, settings,
+         depth_range: tuple[float, float] = (98.0, 102.0)) -> np.ndarray:
+    """Cartoon / hand-drawn look, computed at render resolution then box-filtered down.
+
+    * cel shading: half-Lambert from the normal pass, quantised into ``toon_bands`` flat tones,
+      darkest tone tinted with ``toon_shadow_color``;
+    * ink lines: silhouette + creases (normal change) + overlaps (depth jumps), ``line_width``
+      output pixels wide, anti-aliased by the downsample.
+    """
+    a = hi[..., 3]
+    inside = a >= 0.5
+    rgb = hi[..., :3].copy()
+
+    n = hi_normal[..., :3] * 2.0 - 1.0
+    ln = np.linalg.norm(n, axis=-1, keepdims=True)
+    n = np.where(ln > 1e-4, n / np.maximum(ln, 1e-4), np.array([0, 0, 1], np.float32))
+
+    bands = int(settings.toon_bands)
+    if bands > 1:
+        L = np.asarray(settings.toon_light, np.float32)
+        L = L / max(float(np.linalg.norm(L)), 1e-6)
+        lam = np.clip((n @ L) * 0.5 + 0.5, 0.0, 1.0)              # half-Lambert: soft, never pitch black
+        level = np.minimum(np.floor(lam * bands), bands - 1) / (bands - 1)  # 0 = darkest .. 1 = lit
+        shadow = parse_hex_color(settings.toon_shadow_color)
+        tint = shadow + (1.0 - shadow) * level[..., None]
+        rgb = rgb * tint
+
+    width = float(settings.line_width)
+    if width > 0:
+        edge = np.zeros_like(inside)
+        # creases: normal changes between neighbours
+        thr = float(settings.crease_threshold)
+        for dy, dx in ((0, 1), (1, 0)):
+            nb = _shift(n, dy, dx, 0.0)
+            both = inside & _shift(inside, dy, dx, False)
+            edge |= both & ((1.0 - (n * nb).sum(-1)) > thr)
+        # overlaps: depth jumps (arm in front of the body has the same normal, different depth)
+        if hi_depth is not None:
+            near, far = depth_range
+            z = near + hi_depth[..., 0] * (far - near)
+            for dy, dx in ((0, 1), (1, 0)):
+                nb = _shift(z, dy, dx, 0.0)
+                both = inside & _shift(inside, dy, dx, False)
+                edge |= both & (np.abs(z - nb) > float(settings.depth_threshold))
+        # silhouette (drawn half outside, half inside the shape)
+        r = max(1, int(round(width * s / 2.0)))
+        edge |= inside & ~erode(inside, N4)
+        ink = _dilate_radius(edge, r - 1)
+        outer = _dilate_radius(inside, r) & ~inside
+        ink |= outer
+        rgb[ink] = parse_hex_color(settings.line_color)
+        a = np.where(ink, 1.0, a)
+
+    out = np.concatenate([rgb, a[..., None]], -1).astype(np.float32)
+    out[out[..., 3] <= 0] = 0.0
+    return smooth(out, s)
+
+
 # ---------------------------------------------------------------- one entry point
 
 
-def process_frame(hi: np.ndarray, s: int, settings, palette: Palette | None) -> np.ndarray:
-    """Colour frame according to PixelSettings (pixel art or smooth)."""
+def process_frame(hi: np.ndarray, s: int, settings, palette: Palette | None,
+                  hi_normal: np.ndarray | None = None, hi_depth: np.ndarray | None = None,
+                  depth_range: tuple[float, float] = (98.0, 102.0)) -> np.ndarray:
+    """Colour frame according to PixelSettings (pixel art, smooth or toon)."""
+    if settings.style == "toon":
+        if hi_normal is None:
+            raise ValueError("toon style needs the normal pass (re-render)")
+        return toon(hi, hi_normal, hi_depth, s, settings, depth_range)
     if settings.style == "smooth":
         return smooth(hi, s)
     return pixelize(hi, s, palette=palette, method=settings.downscale, alpha_threshold=settings.alpha_threshold,
@@ -303,6 +376,6 @@ def process_frame(hi: np.ndarray, s: int, settings, palette: Palette | None) -> 
 
 
 def process_normals(hi_normal: np.ndarray, s: int, color_result: np.ndarray, settings) -> np.ndarray:
-    if settings.style == "smooth":
+    if settings.style in ("smooth", "toon"):
         return smooth_normals(hi_normal, s, color_result)
     return pixelize_normals(hi_normal, s, color_result)

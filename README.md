@@ -40,7 +40,11 @@ sprite sheet + normal map + animasyon klipleri olarak **Unity'ye otomatik aktar�
 - **Normal map:** kamera uzayı normalleri ayrı pass olarak render edilir → Unity URP 2D ışıkları için `_n.png` (Dead Cells'teki dinamik ışık hissi).
 - **Animasyon olayları:** Blender aksiyonundaki **pose marker**'lar (örn. Attack'ta `hit`) Unity'de `AnimationEvent` olur → `BoneToPixEventReceiver` ile yakalanır.
 - **GIF önizleme:** her klip için `build/previews/*.gif`.
-- **İki çıktı türü:** `style = "pixel"` (pixel-art) veya `style = "smooth"` (normal HD sprite: yumuşak kenar, tam renk, palet/kontur yok; Unity'de Bilinear filtre). Smooth için `pixels_per_unit`'i 100–200 yap. Örnek: `examples/demo/hd.toml`.
+- **Üç çıktı türü:**
+  - `style = "pixel"`: pixel-art,
+  - `style = "smooth"`: normal HD sprite (yumuşak kenar, tam renk; Unity'de Bilinear filtre),
+  - `style = "toon"`: **çizim / çizgi film** görünümü: mürekkep dış hat + iç çizgiler (normal ve derinlik farkından) + 2–3 tonlu cel gölge (`toon_bands`, `toon_shadow_color`, `line_width`, `line_color`, `crease_threshold`, `depth_threshold`).
+  Smooth ve toon için `pixels_per_unit`'i 100–200 yap. Örnekler: `examples/demo/hd.toml`, `examples/demo/toon.toml`.
 
 ## Kurulum
 
@@ -113,7 +117,7 @@ directions = [{ name = "right", yaw = -90 }]   # yaw 0 = önden (Numpad 1)
 # 8 yön: [{name="s",yaw=0},{name="se",yaw=-45},{name="e",yaw=-90}, ...]
 
 [pixel]
-style = "pixel"               # "smooth" = normal (HD) sprite, pixel-art değil
+style = "pixel"               # "smooth" = normal HD sprite, "toon" = çizim / çizgi film görünümü
 downscale = "mode"
 palette = "auto"              # veya "../palettes/sweetie16.hex"
 palette_size = 24

@@ -23,6 +23,9 @@ from ..process import RAW_MANIFEST
 CAM_NAME = "BTP_Camera"
 NORMAL_MAT = "BTP_NormalPass"
 FLAT_WORLD = "BTP_FlatLight"
+DEPTH_MAT = "BTP_DepthPass"
+CAM_DIST = 100.0                 # camera distance from the character's anchor
+DEPTH_NEAR, DEPTH_FAR = CAM_DIST - 2.0, CAM_DIST + 2.0  # depth pass encodes this range as 0..1
 
 Progress = Callable[[int, int, str], None]
 
@@ -107,9 +110,10 @@ def preserved_scene(scene: bpy.types.Scene) -> Iterator[None]:
             bpy.data.objects.remove(cam, do_unlink=True)
             if data and data.users == 0:
                 bpy.data.cameras.remove(data)
-        mat = bpy.data.materials.get(NORMAL_MAT)
-        if mat is not None and mat.users == 0:
-            bpy.data.materials.remove(mat)
+        for mname in (NORMAL_MAT, DEPTH_MAT):
+            mat = bpy.data.materials.get(mname)
+            if mat is not None and mat.users == 0:
+                bpy.data.materials.remove(mat)
         scene.frame_set(saved["frame"])
 
 
@@ -377,7 +381,7 @@ def place_camera(cam: bpy.types.Object, d: Direction, cfg: Config, anchor: Vecto
                  w: int, h: int, pivot: tuple[float, float]) -> None:
     f, r, u = camera_basis(d, cfg.camera.elevation)
     ppu = cfg.camera.pixels_per_unit
-    dist = 100.0
+    dist = CAM_DIST
     center = anchor + r * ((w / 2 - pivot[0]) / ppu) + u * ((h / 2 - pivot[1]) / ppu)
     cam.matrix_world = Matrix((
         (r.x, u.x, -f.x, (center - f * dist).x),
@@ -428,6 +432,41 @@ def normal_material() -> bpy.types.Material:
     return mat
 
 
+def depth_material() -> bpy.types.Material:
+    """Emission shader writing view depth, DEPTH_NEAR..DEPTH_FAR -> 0..1 (for toon ink lines)."""
+    mat = bpy.data.materials.get(DEPTH_MAT)
+    if mat is not None:
+        return mat
+    mat = bpy.data.materials.new(DEPTH_MAT)
+    mat.use_nodes = True
+    nt = mat.node_tree
+    nt.nodes.clear()
+    cam = nt.nodes.new("ShaderNodeCameraData")
+    mr = nt.nodes.new("ShaderNodeMapRange")
+    mr.clamp = True
+    mr.inputs["From Min"].default_value = DEPTH_NEAR
+    mr.inputs["From Max"].default_value = DEPTH_FAR
+    mr.inputs["To Min"].default_value = 0.0
+    mr.inputs["To Max"].default_value = 1.0
+    em = nt.nodes.new("ShaderNodeEmission")
+    em.inputs["Strength"].default_value = 1.0
+    out = nt.nodes.new("ShaderNodeOutputMaterial")
+    nt.links.new(cam.outputs["View Z Depth"], mr.inputs["Value"])
+    nt.links.new(mr.outputs["Result"], em.inputs["Color"])
+    nt.links.new(em.outputs["Emission"], out.inputs["Surface"])
+    return mat
+
+
+def pass_list(cfg: Config) -> list[str]:
+    toon = cfg.pixel.style == "toon"
+    out = ["color"]
+    if cfg.pixel.normal_map or toon:
+        out.append("normal")
+    if toon:
+        out.append("depth")
+    return out
+
+
 # ---------------------------------------------------------------- main entry
 
 
@@ -462,11 +501,11 @@ def render_all(cfg: Config, progress: Progress = _noop) -> Path:
         w, h, pvx, pvy = sprite_layout(cfg, scene, target, anchor, plans)
         progress(0, 1, f"sprite cell {w}x{h}px, pivot ({pvx:.1f}, {pvy:.1f})")
         configure_render(scene, cfg, w, h)
-        if cfg.blender.lighting == "flat":
-            use_flat_lighting(scene)
+        if cfg.blender.lighting == "flat" or cfg.pixel.style == "toon":
+            use_flat_lighting(scene)  # toon shades in post from the normal pass: needs pure texture colour
         cam = make_camera(scene)
         vl = bpy.context.view_layer
-        passes = ["color"] + (["normal"] if cfg.pixel.normal_map else [])
+        passes = pass_list(cfg)
 
         total = sum(len(pl.frames) for pl in plans) * len(cfg.camera.directions) * len(passes)
         done = 0
@@ -477,10 +516,10 @@ def render_all(cfg: Config, progress: Progress = _noop) -> Path:
             apply_action(target, action)
             dirs_out = []
             for d in cfg.camera.directions:
-                files = {"color": [], "normal": []}
+                files = {"color": [], "normal": [], "depth": []}
                 for pas in passes:
-                    if pas == "normal":
-                        vl.material_override = normal_material()
+                    if pas in ("normal", "depth"):
+                        vl.material_override = normal_material() if pas == "normal" else depth_material()
                         set_view_transform(scene, "Raw")
                     else:
                         vl.material_override = None
@@ -509,6 +548,7 @@ def render_all(cfg: Config, progress: Progress = _noop) -> Path:
         "pixels_per_unit": cfg.camera.pixels_per_unit,
         "supersample": cfg.camera.supersample,
         "elevation": cfg.camera.elevation,
+        "depth_range": [DEPTH_NEAR, DEPTH_FAR],
         "animations": manifest_anims,
     }
     out = raw_dir / RAW_MANIFEST

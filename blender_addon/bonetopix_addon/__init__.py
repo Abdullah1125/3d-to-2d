@@ -19,7 +19,7 @@ import tempfile
 from pathlib import Path
 
 import bpy
-from bpy.props import (BoolProperty, CollectionProperty, EnumProperty, FloatProperty, IntProperty,
+from bpy.props import (BoolProperty, CollectionProperty, EnumProperty, FloatProperty, FloatVectorProperty, IntProperty,
                        PointerProperty, StringProperty)
 
 
@@ -78,7 +78,19 @@ class BTP_Settings(bpy.types.PropertyGroup):
     style: EnumProperty(name="Output", default="pixel",
                         items=[("pixel", "Pixel Art", "Crisp pixels, palette, outline"),
                                ("smooth", "Smooth (HD)", "Regular 2D sprite: soft edges, full colour. "
-                                                         "Use a higher Pixels/meter, e.g. 100-200")])
+                                                         "Use a higher Pixels/meter, e.g. 100-200"),
+                               ("toon", "Drawn (Toon)", "Hand-drawn / cartoon look: ink lines + cel shading. "
+                                                        "Use a higher Pixels/meter, e.g. 100-200")])
+    toon_bands: IntProperty(name="Shading tones", default=3, min=1, max=8,
+                            description="Flat shading steps (1 = no shading, only lines)")
+    line_width: FloatProperty(name="Line width", default=2.0, min=0.0, max=12.0,
+                              description="Ink line width in output pixels (0 = no lines)")
+    line_color: FloatVectorProperty(name="Line colour", subtype="COLOR_GAMMA", size=3, min=0, max=1,
+                                    default=(0.11, 0.086, 0.133))
+    toon_shadow_color: FloatVectorProperty(name="Shadow tint", subtype="COLOR_GAMMA", size=3, min=0, max=1,
+                                           default=(0.54, 0.52, 0.71))
+    crease_threshold: FloatProperty(name="Inner line amount", default=0.45, min=0.05, max=2.0,
+                                    description="Lower = more inner lines (creases)")
     downscale: EnumProperty(name="Downscale", items=[("mode", "Mode (crisp)", ""), ("average", "Average", ""),
                                                      ("nearest", "Nearest", "")], default="mode")
     palette: StringProperty(name="Palette file", default="", subtype="FILE_PATH",
@@ -92,6 +104,10 @@ class BTP_Settings(bpy.types.PropertyGroup):
     anim_index: IntProperty()
     directions: CollectionProperty(type=BTP_Dir)
     dir_index: IntProperty()
+
+
+def _hex(c) -> str:
+    return "#%02x%02x%02x" % tuple(max(0, min(255, int(round(v * 255)))) for v in c)
 
 
 def _abs(p: str) -> str:
@@ -109,7 +125,9 @@ def settings_to_dict(s: BTP_Settings) -> dict:
                     "lighting": s.lighting},
         "camera": {"pixels_per_unit": s.pixels_per_unit, "supersample": s.supersample, "elevation": s.elevation,
                    "margin": s.margin, "directions": dirs},
-        "pixel": {"style": s.style, "downscale": s.downscale, "palette": _abs(s.palette) or "auto", "palette_size": s.palette_size,
+        "pixel": {"style": s.style, "toon_bands": s.toon_bands, "line_width": s.line_width,
+                  "line_color": _hex(s.line_color), "toon_shadow_color": _hex(s.toon_shadow_color),
+                  "crease_threshold": s.crease_threshold, "downscale": s.downscale, "palette": _abs(s.palette) or "auto", "palette_size": s.palette_size,
                   "outline": s.outline, "outline_color": s.outline_color, "remove_orphans": s.remove_orphans,
                   "normal_map": s.normal_map},
         "export": {"output_dir": _abs(s.output_dir), "unity_dir": _abs(s.unity_dir)},
@@ -403,8 +421,22 @@ class BTP_OT_preview(bpy.types.Operator):
             render.configure_render(scene, cfg, w, h)
             cam = render.make_camera(scene)
             render.place_camera(cam, d, cfg, anchor, w, h, (pvx, pvy))
+            if cfg.blender.lighting == "flat" or cfg.pixel.style == "toon":
+                render.use_flat_lighting(scene)
             render.render_file(scene, tmp)
+            extra = {}
+            if cfg.pixel.style == "toon":
+                vl = context.view_layer
+                for pas, mat in (("normal", render.normal_material()), ("depth", render.depth_material())):
+                    vl.material_override = mat
+                    render.set_view_transform(scene, "Raw")
+                    path = tmp.with_name(f"bonetopix_preview_{pas}.png")
+                    render.render_file(scene, path)
+                    extra[pas] = path
+                vl.material_override = None
         hi = io.load_rgba(tmp)
+        hn = io.load_rgba(extra["normal"]) if "normal" in extra else None
+        hd = io.load_rgba(extra["depth"]) if "depth" in extra else None
         p = cfg.pixel
         palette = None
         if p.style == "pixel" and p.palette != "none":
@@ -413,7 +445,8 @@ class BTP_OT_preview(bpy.types.Operator):
                 palette = pal.extract_palette(low[low[..., 3] > 0.99][:, :3], p.palette_size)
             else:
                 palette = pal.load_palette(p.palette)
-        out = px.process_frame(hi, cfg.camera.supersample, p, palette)
+        out = px.process_frame(hi, cfg.camera.supersample, p, palette, hn, hd,
+                               (render.DEPTH_NEAR, render.DEPTH_FAR))
         img = bpy.data.images.get("BoneToPix Preview")
         if img is None or tuple(img.size) != (out.shape[1], out.shape[0]):
             if img is not None:
@@ -484,8 +517,7 @@ class BTP_PT_main(bpy.types.Panel):
         col.prop(s, "target")
         col.prop(s, "output_dir")
         col.prop(s, "unity_dir")
-        row = L.row(align=True)
-        row.prop(s, "style", expand=True)
+        L.prop(s, "style", text="Output")
         row = L.row(align=True)
         row.prop(s, "pixels_per_unit")
 
@@ -546,6 +578,9 @@ class BTP_PT_pixel(bpy.types.Panel):
         col.prop(s, "style")
         if s.style == "pixel":
             for p in ("downscale", "palette", "palette_size", "outline", "outline_color", "remove_orphans"):
+                col.prop(s, p)
+        elif s.style == "toon":
+            for p in ("toon_bands", "toon_shadow_color", "line_width", "line_color", "crease_threshold"):
                 col.prop(s, p)
         col.prop(s, "normal_map")
 

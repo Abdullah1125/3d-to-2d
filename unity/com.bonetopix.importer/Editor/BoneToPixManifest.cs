@@ -13,8 +13,8 @@ namespace BoneToPix.Editor
         public int bonetopix;
         public string name;
         public float pixelsPerUnit = 32;
-        public string style = "pixel"; // "pixel" | "smooth"
-        public bool IsSmooth => style == "smooth";
+        public string style = "pixel"; // "pixel" | "smooth" | "toon"
+        public bool IsSmooth => style != "pixel"; // smooth and toon: soft edges -> bilinear filtering
         public int cellWidth;
         public int cellHeight;
         public Pivot pivot = new Pivot();

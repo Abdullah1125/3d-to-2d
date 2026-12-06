@@ -34,7 +34,7 @@ def read_raw_manifest(cfg: Config) -> dict:
 
 def build_palette(cfg: Config, raw: dict, log: Log = _print) -> Palette | None:
     spec = cfg.pixel.palette
-    if spec == "none" or cfg.pixel.style == "smooth":
+    if spec == "none" or cfg.pixel.style in ("smooth", "toon"):
         return None
     if spec != "auto":
         pal = load_palette(cfg.path(spec))
@@ -77,10 +77,12 @@ def process(cfg: Config, log: Log = _print) -> Path:
                 hi = load_rgba(cfg.raw_dir / rel)
                 if hi.shape[0] != H * s or hi.shape[1] != W * s:
                     raise ValueError(f"{rel}: expected {W * s}x{H * s}, got {hi.shape[1]}x{hi.shape[0]}")
-                lo = px.process_frame(hi, s, p, palette)
+                hn = load_rgba(cfg.raw_dir / d["normal"][i]) if d.get("normal") else None
+                hd = load_rgba(cfg.raw_dir / d["depth"][i]) if d.get("depth") else None
+                lo = px.process_frame(hi, s, p, palette, hn, hd, tuple(raw.get("depth_range", (98.0, 102.0))))
                 frames.append(lo)
-                if p.normal_map and d.get("normal"):
-                    normals.append(px.process_normals(load_rgba(cfg.raw_dir / d["normal"][i]), s, lo, p))
+                if p.normal_map and hn is not None:
+                    normals.append(px.process_normals(hn, s, lo, p))
 
             sheet, rects = pack(frames, cfg.export.max_columns, cfg.export.padding)
             tex = f"{cfg.name}_{clip}.png"
