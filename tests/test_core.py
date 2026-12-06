@@ -182,3 +182,23 @@ def test_auto_outline_stays_dark_with_light_palette():
     light = Palette(np.array([(0.9, 0.8, 0.7), (0.5, 0.6, 0.9)]))
     out = px.pixelize(hi_square(color=(0.5, 0.6, 0.9)), 4, palette=light, outline="outer", orphans=0)
     assert out[3, 1, :3].max() < 0.4   # outline pixel is dark even though the palette has no dark colour
+
+
+def test_smooth_style_keeps_soft_edges_and_colours():
+    s = 4
+    hi = hi_square(s, color=(0.3, 0.6, 0.9))
+    hi[2 * s:6 * s, 6 * s:6 * s + 2, :3] = (0.3, 0.6, 0.9)   # half-covered column -> alpha 0.5
+    hi[2 * s:6 * s, 6 * s:6 * s + 2, 3] = 1
+    st = C.PixelSettings(style="smooth")
+    out = px.process_frame(hi, s, st, None)
+    assert out.shape == (8, 8, 4)
+    assert np.isclose(out[3, 6, 3], 0.5)                      # soft alpha kept
+    assert np.allclose(out[3, 3, :3], (0.3, 0.6, 0.9), atol=1e-5)  # exact colour, no palette
+    assert out[3, 1, 3] == 0                                  # no outline
+
+
+def test_smooth_config_needs_no_palette():
+    cfg = C.from_dict({**MIN, "pixel": {"style": "smooth", "palette": "none"}})
+    assert cfg.pixel.style == "smooth"
+    with pytest.raises(C.ConfigError):
+        C.from_dict({**MIN, "pixel": {"style": "fancy"}})

@@ -73,6 +73,7 @@ class CameraSettings:
 
 @dataclass
 class PixelSettings:
+    style: str = "pixel"                # pixel: crisp pixel art | smooth: regular HD sprite (soft edges, full colour)
     downscale: str = "mode"             # mode | average | nearest
     alpha_threshold: float = 0.5        # subpixel coverage needed for a pixel to be opaque
     palette: str = "auto"               # "auto", "none" or path to .hex/.gpl/.png palette
@@ -203,6 +204,8 @@ def validate(cfg: Config) -> None:
         raise ConfigError("[camera].pixels_per_unit must be > 0")
     if (c.sprite_width == 0) != (c.sprite_height == 0):
         raise ConfigError("[camera] set both sprite_width and sprite_height, or neither (auto)")
+    if p.style not in ("pixel", "smooth"):
+        raise ConfigError("[pixel].style must be pixel | smooth")
     if cfg.blender.lighting not in ("flat", "scene"):
         raise ConfigError("[blender].lighting must be flat | scene")
     if p.downscale not in ("mode", "average", "nearest"):
@@ -211,7 +214,7 @@ def validate(cfg: Config) -> None:
         raise ConfigError("[pixel].outline must be none | outer | inner")
     if not 0.0 < p.alpha_threshold <= 1.0:
         raise ConfigError("[pixel].alpha_threshold must be in (0, 1]")
-    if p.palette == "none" and p.downscale == "mode":
+    if p.style == "pixel" and p.palette == "none" and p.downscale == "mode":
         raise ConfigError('[pixel] downscale = "mode" needs a palette ("auto" or a file)')
     if p.palette == "auto" and not 2 <= p.palette_size <= 256:
         raise ConfigError("[pixel].palette_size must be in [2, 256]")

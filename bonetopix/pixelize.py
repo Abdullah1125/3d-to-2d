@@ -269,3 +269,40 @@ def pixelize_normals(hi_normal: np.ndarray, s: int, color_result: np.ndarray) ->
     n[..., 3] = mask.astype(np.float32)
     n[~mask, :3] = 0.0
     return n
+
+
+# ---------------------------------------------------------------- smooth (HD) style
+
+
+def smooth(hi: np.ndarray, s: int) -> np.ndarray:
+    """Regular sprite: box-filtered downsample with soft (anti-aliased) alpha, full colour."""
+    low = downscale_average(hi, s) if s > 1 else hi.astype(np.float32).copy()
+    clear = low[..., 3] < (0.5 / 255.0)
+    low[clear] = 0.0
+    return low
+
+
+def smooth_normals(hi_normal: np.ndarray, s: int, color_result: np.ndarray) -> np.ndarray:
+    n = downscale_normals(hi_normal, s) if s > 1 else hi_normal.astype(np.float32).copy()
+    a = color_result[..., 3]
+    n[..., 3] = a
+    n[a <= 0, :3] = 0.0
+    return n
+
+
+# ---------------------------------------------------------------- one entry point
+
+
+def process_frame(hi: np.ndarray, s: int, settings, palette: Palette | None) -> np.ndarray:
+    """Colour frame according to PixelSettings (pixel art or smooth)."""
+    if settings.style == "smooth":
+        return smooth(hi, s)
+    return pixelize(hi, s, palette=palette, method=settings.downscale, alpha_threshold=settings.alpha_threshold,
+                    outline=settings.outline, outline_color=settings.outline_color,
+                    orphans=settings.remove_orphans, do_despeckle=settings.despeckle)
+
+
+def process_normals(hi_normal: np.ndarray, s: int, color_result: np.ndarray, settings) -> np.ndarray:
+    if settings.style == "smooth":
+        return smooth_normals(hi_normal, s, color_result)
+    return pixelize_normals(hi_normal, s, color_result)

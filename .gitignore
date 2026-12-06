@@ -6,6 +6,7 @@ build/
 *.egg-info/
 *.blend1
 examples/**/build/
+examples/**/build_hd/
 examples/demo/*.blend
 
 # ---- Unity project (repo root) ----

@@ -31,7 +31,7 @@ namespace BoneToPix.Editor
             var ti = (TextureImporter)assetImporter;
 
             ti.mipmapEnabled = false;
-            ti.filterMode = FilterMode.Point;
+            ti.filterMode = m.IsSmooth ? FilterMode.Bilinear : FilterMode.Point;
             ti.textureCompression = TextureImporterCompression.Uncompressed;
             ti.wrapMode = TextureWrapMode.Clamp;
             ti.npotScale = TextureImporterNPOTScale.None;

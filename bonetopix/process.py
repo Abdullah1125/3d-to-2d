@@ -34,7 +34,7 @@ def read_raw_manifest(cfg: Config) -> dict:
 
 def build_palette(cfg: Config, raw: dict, log: Log = _print) -> Palette | None:
     spec = cfg.pixel.palette
-    if spec == "none":
+    if spec == "none" or cfg.pixel.style == "smooth":
         return None
     if spec != "auto":
         pal = load_palette(cfg.path(spec))
@@ -77,12 +77,10 @@ def process(cfg: Config, log: Log = _print) -> Path:
                 hi = load_rgba(cfg.raw_dir / rel)
                 if hi.shape[0] != H * s or hi.shape[1] != W * s:
                     raise ValueError(f"{rel}: expected {W * s}x{H * s}, got {hi.shape[1]}x{hi.shape[0]}")
-                lo = px.pixelize(hi, s, palette=palette, method=p.downscale, alpha_threshold=p.alpha_threshold,
-                                 outline=p.outline, outline_color=p.outline_color,
-                                 orphans=p.remove_orphans, do_despeckle=p.despeckle)
+                lo = px.process_frame(hi, s, p, palette)
                 frames.append(lo)
                 if p.normal_map and d.get("normal"):
-                    normals.append(px.pixelize_normals(load_rgba(cfg.raw_dir / d["normal"][i]), s, lo))
+                    normals.append(px.process_normals(load_rgba(cfg.raw_dir / d["normal"][i]), s, lo, p))
 
             sheet, rects = pack(frames, cfg.export.max_columns, cfg.export.padding)
             tex = f"{cfg.name}_{clip}.png"
@@ -114,6 +112,7 @@ def process(cfg: Config, log: Log = _print) -> Path:
         "bonetopix": MANIFEST_VERSION,
         "name": cfg.name,
         "pixelsPerUnit": float(raw["pixels_per_unit"]),
+        "style": cfg.pixel.style,
         "cellWidth": W,
         "cellHeight": H,
         "pivot": {"x": pivot[0] / W, "y": pivot[1] / H},

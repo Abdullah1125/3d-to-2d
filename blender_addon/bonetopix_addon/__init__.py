@@ -75,6 +75,10 @@ class BTP_Settings(bpy.types.PropertyGroup):
     supersample: IntProperty(name="Supersample", default=8, min=1, max=16)
     elevation: FloatProperty(name="Elevation", default=0.0, min=-89.0, max=89.0)
     margin: IntProperty(name="Margin", default=2, min=0, max=64)
+    style: EnumProperty(name="Output", default="pixel",
+                        items=[("pixel", "Pixel Art", "Crisp pixels, palette, outline"),
+                               ("smooth", "Smooth (HD)", "Regular 2D sprite: soft edges, full colour. "
+                                                         "Use a higher Pixels/meter, e.g. 100-200")])
     downscale: EnumProperty(name="Downscale", items=[("mode", "Mode (crisp)", ""), ("average", "Average", ""),
                                                      ("nearest", "Nearest", "")], default="mode")
     palette: StringProperty(name="Palette file", default="", subtype="FILE_PATH",
@@ -105,7 +109,7 @@ def settings_to_dict(s: BTP_Settings) -> dict:
                     "lighting": s.lighting},
         "camera": {"pixels_per_unit": s.pixels_per_unit, "supersample": s.supersample, "elevation": s.elevation,
                    "margin": s.margin, "directions": dirs},
-        "pixel": {"downscale": s.downscale, "palette": _abs(s.palette) or "auto", "palette_size": s.palette_size,
+        "pixel": {"style": s.style, "downscale": s.downscale, "palette": _abs(s.palette) or "auto", "palette_size": s.palette_size,
                   "outline": s.outline, "outline_color": s.outline_color, "remove_orphans": s.remove_orphans,
                   "normal_map": s.normal_map},
         "export": {"output_dir": _abs(s.output_dir), "unity_dir": _abs(s.unity_dir)},
@@ -402,14 +406,14 @@ class BTP_OT_preview(bpy.types.Operator):
             render.render_file(scene, tmp)
         hi = io.load_rgba(tmp)
         p = cfg.pixel
-        if p.palette == "auto":
-            low = px.downscale_average(hi, cfg.camera.supersample)
-            palette = pal.extract_palette(low[low[..., 3] > 0.99][:, :3], p.palette_size)
-        else:
-            palette = pal.load_palette(p.palette)
-        out = px.pixelize(hi, cfg.camera.supersample, palette=palette, method=p.downscale,
-                          alpha_threshold=p.alpha_threshold, outline=p.outline, outline_color=p.outline_color,
-                          orphans=p.remove_orphans, do_despeckle=p.despeckle)
+        palette = None
+        if p.style == "pixel" and p.palette != "none":
+            if p.palette == "auto":
+                low = px.downscale_average(hi, cfg.camera.supersample)
+                palette = pal.extract_palette(low[low[..., 3] > 0.99][:, :3], p.palette_size)
+            else:
+                palette = pal.load_palette(p.palette)
+        out = px.process_frame(hi, cfg.camera.supersample, p, palette)
         img = bpy.data.images.get("BoneToPix Preview")
         if img is None or tuple(img.size) != (out.shape[1], out.shape[0]):
             if img is not None:
@@ -422,7 +426,8 @@ class BTP_OT_preview(bpy.types.Operator):
             if area.type == "IMAGE_EDITOR":
                 area.spaces.active.image = img
                 break
-        self.report({"INFO"}, f"Preview {out.shape[1]}x{out.shape[0]} px, {len(palette)} colours "
+        self.report({"INFO"}, f"Preview {out.shape[1]}x{out.shape[0]} px, "
+                              f"{len(palette) if palette else 'all'} colours "
                               "(open an Image Editor to see 'BoneToPix Preview')")
         return {"FINISHED"}
 
@@ -479,6 +484,10 @@ class BTP_PT_main(bpy.types.Panel):
         col.prop(s, "target")
         col.prop(s, "output_dir")
         col.prop(s, "unity_dir")
+        row = L.row(align=True)
+        row.prop(s, "style", expand=True)
+        row = L.row(align=True)
+        row.prop(s, "pixels_per_unit")
 
         L.label(text="Animations")
         row = L.row()
@@ -534,8 +543,11 @@ class BTP_PT_pixel(bpy.types.Panel):
     def draw(self, context):
         s = context.scene.bonetopix
         col = self.layout.column(align=True)
-        for p in ("downscale", "palette", "palette_size", "outline", "outline_color", "remove_orphans", "normal_map"):
-            col.prop(s, p)
+        col.prop(s, "style")
+        if s.style == "pixel":
+            for p in ("downscale", "palette", "palette_size", "outline", "outline_color", "remove_orphans"):
+                col.prop(s, p)
+        col.prop(s, "normal_map")
 
 
 classes = (BTP_Anim, BTP_Dir, BTP_Settings, BTP_OT_sync_actions, BTP_OT_dir_add, BTP_OT_dir_remove,
