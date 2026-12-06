@@ -264,7 +264,7 @@ namespace BoneToPix.Editor
                 st.motion = clip; // artist-made transitions/parameters are left untouched
             }
             if (sm.defaultState == null)
-                sm.defaultState = existing.FirstOrDefault(s => s.name.StartsWith("idle")) ?? existing.FirstOrDefault();
+                sm.defaultState = existing.FirstOrDefault(s => s.name.ToLowerInvariant().Contains("idle")) ?? existing.FirstOrDefault();
             AddLocomotion(ctrl, sm, existing);
             EditorUtility.SetDirty(ctrl);
         }
@@ -278,10 +278,13 @@ namespace BoneToPix.Editor
         /// </summary>
         static void AddLocomotion(AnimatorController ctrl, AnimatorStateMachine sm, List<AnimatorState> states)
         {
-            foreach (var idle in states.Where(s => s.name.StartsWith("idle")))
+            foreach (var idle in states.Where(s => s.name.ToLowerInvariant().Contains("idle")))
             {
-                var suffix = idle.name.Substring(4); // "_right"
-                var move = states.FirstOrDefault(s => MoveNames.Any(n => s.name == n + suffix));
+                // same direction suffix: "idle_right" pairs with "runs_right", "run_01_right", ...
+                int us = idle.name.LastIndexOf('_');
+                var suffix = us >= 0 ? idle.name.Substring(us) : "";
+                var move = states.FirstOrDefault(s => s != idle && s.name.EndsWith(suffix)
+                    && MoveNames.Any(n => s.name.ToLowerInvariant().Contains(n)));
                 if (move == null || idle.transitions.Any(t => t.destinationState == move)) continue;
 
                 if (!ctrl.parameters.Any(p => p.name == SpeedParam))

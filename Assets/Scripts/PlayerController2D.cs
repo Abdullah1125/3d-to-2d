@@ -17,6 +17,10 @@ public class PlayerController2D : MonoBehaviour
     [Tooltip("True if the sprites were baked facing right (BoneToPix default 'right' direction).")]
     public bool spritesFaceRight = true;
 
+    [Header("Animation (empty = auto-detect from clip names)")]
+    public string idleState = "";
+    public string runState = "";
+
     Rigidbody2D rb;
     Animator animator;
     SpriteRenderer sr;
@@ -24,6 +28,8 @@ public class PlayerController2D : MonoBehaviour
     float moveInput;
     bool jumpPressed;
     static readonly int SpeedHash = Animator.StringToHash("Speed");
+    bool hasSpeedParam;
+    int idleHash, runHash;
 
     void Awake()
     {
@@ -33,6 +39,48 @@ public class PlayerController2D : MonoBehaviour
         groundFilter = new ContactFilter2D();
         groundFilter.SetNormalAngle(45f, 135f); // only contacts whose normal points up = floor
         groundFilter.useTriggers = false;
+        SetupAnimation();
+    }
+
+    // Plays idle/run directly, so it works even if the Animator has no transitions.
+    void SetupAnimation()
+    {
+        if (animator == null || animator.runtimeAnimatorController == null) return;
+        foreach (var p in animator.parameters)
+            if (p.nameHash == SpeedHash && p.type == AnimatorControllerParameterType.Float) hasSpeedParam = true;
+        var clips = animator.runtimeAnimatorController.animationClips;
+        if (string.IsNullOrEmpty(idleState)) idleState = FindClip(clips, "idle", "stand");
+        if (string.IsNullOrEmpty(runState)) runState = FindClip(clips, "run", "walk", "jog", "sprint", "kos");
+        idleHash = Valid(idleState);
+        runHash = Valid(runState);
+        if (idleHash == 0 || runHash == 0)
+            Debug.LogWarning($"{name}: idle/run animation not found (idle='{idleState}', run='{runState}'). " +
+                             "Type the state names into PlayerController2D.");
+    }
+
+    static string FindClip(AnimationClip[] clips, params string[] keys)
+    {
+        foreach (var k in keys)
+            foreach (var c in clips)
+                if (c != null && c.name.ToLowerInvariant().Contains(k)) return c.name;
+        return "";
+    }
+
+    int Valid(string state)
+    {
+        if (string.IsNullOrEmpty(state)) return 0;
+        int h = Animator.StringToHash(state);
+        return animator.HasState(0, h) ? h : 0;
+    }
+
+    void UpdateAnimation(bool moving)
+    {
+        if (animator == null || animator.runtimeAnimatorController == null) return;
+        if (hasSpeedParam) animator.SetFloat(SpeedHash, moving ? 1f : 0f);
+        int want = moving ? runHash : idleHash;
+        if (want != 0 && animator.GetCurrentAnimatorStateInfo(0).shortNameHash != want
+                      && !(animator.IsInTransition(0) && animator.GetNextAnimatorStateInfo(0).shortNameHash == want))
+            animator.Play(want, 0, 0f);
     }
 
     void Update()
@@ -43,8 +91,7 @@ public class PlayerController2D : MonoBehaviour
         if (Mathf.Abs(moveInput) > 0.01f && sr != null)
             sr.flipX = spritesFaceRight ? moveInput < 0f : moveInput > 0f;
 
-        if (animator != null && animator.runtimeAnimatorController != null)
-            animator.SetFloat(SpeedHash, Mathf.Abs(moveInput));
+        UpdateAnimation(Mathf.Abs(moveInput) > 0.1f);
     }
 
     void FixedUpdate()
