@@ -102,7 +102,13 @@ class BTP_Settings(bpy.types.PropertyGroup):
                             description=".hex/.gpl/.png palette. Empty = auto-extract")
     palette_size: IntProperty(name="Auto colours", default=24, min=2, max=256)
     outline: EnumProperty(name="Outline", items=[("outer", "Outer", ""), ("inner", "Inner", ""), ("none", "None", "")])
+    outline_width: IntProperty(name="Outline width", default=1, min=1, max=4, description="Outline thickness in pixels")
     outline_color: StringProperty(name="Outline colour", default="auto", description='"auto" or #rrggbb')
+    alpha_threshold: FloatProperty(name="Edge cut", default=0.5, min=0.05, max=0.95,
+                                   description="How much of a pixel must be covered to be drawn. "
+                                               "Lower = fuller/bolder silhouette, higher = thinner, sharper edges")
+    despeckle: BoolProperty(name="Clean specks", default=True,
+                            description="Replace single stray pixels surrounded by one colour")
     remove_orphans: IntProperty(name="Remove islands ≤", default=1, min=0, max=32)
     normal_map: BoolProperty(name="Normal maps", default=True)
     animations: CollectionProperty(type=BTP_Anim)
@@ -145,7 +151,8 @@ def settings_to_dict(s: BTP_Settings) -> dict:
         "pixel": {"style": s.style, "toon_bands": s.toon_bands, "line_width": s.line_width,
                   "line_color": _hex(s.line_color), "toon_shadow_color": _hex(s.toon_shadow_color),
                   "crease_threshold": s.crease_threshold, "downscale": s.downscale, "palette": _abs(s.palette) or "auto", "palette_size": s.palette_size,
-                  "outline": s.outline, "outline_color": s.outline_color, "remove_orphans": s.remove_orphans,
+                  "outline": s.outline, "outline_width": s.outline_width, "outline_color": s.outline_color,
+                  "remove_orphans": s.remove_orphans, "alpha_threshold": s.alpha_threshold, "despeckle": s.despeckle,
                   "normal_map": s.normal_map},
         "export": {"output_dir": _abs(s.output_dir), "unity_dir": _abs(s.unity_dir)},
         "animations": anims,
@@ -494,6 +501,8 @@ def _preview_layout(render, cfg, scene, anchor, direction=None):
     us = [(p - anchor).dot(r) for p in pts]
     vs = [(p - anchor).dot(u) for p in pts]
     ppu, m = c.pixels_per_unit, c.margin
+    if cfg.pixel.style == "pixel" and cfg.pixel.outline == "outer":
+        m = max(m, cfg.pixel.outline_width + 1)
     px = math.ceil(max(0, -min(us)) * ppu) + m
     py = math.ceil(max(0, -min(vs)) * ppu) + m
     return (px + math.ceil(max(0, max(us)) * ppu) + m, py + math.ceil(max(0, max(vs)) * ppu) + m, px, py)
@@ -687,8 +696,15 @@ class BTP_PT_pixel(bpy.types.Panel):
         col = self.layout.column(align=True)
         col.prop(s, "style")
         if s.style == "pixel":
-            for p in ("downscale", "palette", "palette_size", "outline", "outline_color", "remove_orphans"):
+            col.label(text="Sharpness")
+            for p in ("downscale", "alpha_threshold", "palette", "palette_size", "remove_orphans", "despeckle"):
                 col.prop(s, p)
+            col.separator()
+            col.label(text="Outline")
+            col.prop(s, "outline", text="")
+            if s.outline != "none":
+                col.prop(s, "outline_width")
+                col.prop(s, "outline_color")
         elif s.style == "toon":
             for p in ("toon_bands", "toon_shadow_color", "line_width", "line_color", "crease_threshold"):
                 col.prop(s, p)

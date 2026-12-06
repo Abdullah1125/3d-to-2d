@@ -80,6 +80,7 @@ class PixelSettings:
     palette: str = "auto"               # "auto", "none" or path to .hex/.gpl/.png palette
     palette_size: int = 24              # for "auto"
     outline: str = "outer"              # none | outer | inner
+    outline_width: int = 1              # outline thickness in output pixels (1-4)
     outline_color: str = "auto"         # "auto" (darkened neighbour) or "#rrggbb"
     remove_orphans: int = 1             # drop opaque islands of <= N pixels (0 = off)
     despeckle: bool = True              # replace lone pixels surrounded by one colour
@@ -228,6 +229,10 @@ def validate(cfg: Config) -> None:
         raise ConfigError("[pixel].downscale must be mode | average | nearest")
     if p.outline not in ("none", "outer", "inner"):
         raise ConfigError("[pixel].outline must be none | outer | inner")
+    if not 1 <= p.outline_width <= 8:
+        raise ConfigError("[pixel].outline_width must be 1..8")
+    if not 0.0 < p.alpha_threshold < 1.0:
+        raise ConfigError("[pixel].alpha_threshold must be between 0 and 1")
     if not 0.0 < p.alpha_threshold <= 1.0:
         raise ConfigError("[pixel].alpha_threshold must be in (0, 1]")
     if p.style == "pixel" and p.palette == "none" and p.downscale == "mode":

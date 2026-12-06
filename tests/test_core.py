@@ -237,3 +237,18 @@ def test_toon_depth_line_for_overlaps():
     st_no_depth = C.PixelSettings(style="toon", line_width=1.0, line_color="#000000", toon_bands=1)
     out2 = px.process_frame(hi, s, st_no_depth, None, n, None)
     assert out2[4, 3:5, :3].mean(-1).min() > 0.5  # without depth there is no line there
+
+
+def test_outline_width():
+    import numpy as np
+    from bonetopix import pixelize as px
+    img = np.zeros((20, 20, 4), np.float32)
+    img[8:12, 8:12] = (0.8, 0.4, 0.2, 1.0)
+    one = px.add_outline(img, "outer", "#000000", None, width=1)
+    three = px.add_outline(img, "outer", "#000000", None, width=3)
+    assert (one[..., 3] > 0).sum() < (three[..., 3] > 0).sum()
+    assert three[8, 5, 3] == 1.0 and three[8, 4, 3] == 0.0      # exactly 3 px out to the left
+    auto = px.add_outline(img, "outer", "auto", None, width=2)
+    assert auto[8, 6, 3] == 1.0 and auto[8, 6, :3].sum() > 0    # colour propagated to 2nd ring
+    inner = px.add_outline(img, "inner", "#000000", None, width=2)
+    assert (inner[..., 3] > 0).sum() == 16 and (inner[8:12, 8:12, :3].sum(-1) == 0).all()

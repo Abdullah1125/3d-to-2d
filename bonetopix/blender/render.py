@@ -370,6 +370,8 @@ def sprite_layout(cfg: Config, scene, target, anchor: Vector, plans: list[AnimPl
         return c.sprite_width, c.sprite_height, c.pivot[0] * c.sprite_width, c.pivot[1] * c.sprite_height
     umin, umax, vmin, vmax = measure_bounds(cfg, scene, target, anchor, plans)
     ppu, m = c.pixels_per_unit, c.margin
+    if cfg.pixel.style == "pixel" and cfg.pixel.outline == "outer":
+        m = max(m, cfg.pixel.outline_width + 1)  # thick outlines must not be cut at the cell edge
     px = math.ceil(max(0.0, -umin) * ppu) + m
     py = math.ceil(max(0.0, -vmin) * ppu) + m
     w = px + math.ceil(max(0.0, umax) * ppu) + m

@@ -198,16 +198,28 @@ def snap_dark(rgb: np.ndarray, palette: Palette, tolerance: float = 0.08) -> np.
 
 
 def add_outline(img: np.ndarray, mode: str, color: str, palette: Palette | None,
-                darken: float = 0.35) -> np.ndarray:
-    if mode == "none":
+                darken: float = 0.35, width: int = 1) -> np.ndarray:
+    """1px+ outline. Steps alternate 4- and 8-neighbourhood so thick lines stay round."""
+    if mode == "none" or width < 1:
         return img
     mask = img[..., 3] > 0
     out = img.copy()
     if mode == "outer":
-        ring = dilate(mask, N4) & ~mask
-        base = _neighbour_mean(img, mask)
+        grown, src = mask, img.copy()
+        base = np.zeros(img.shape[:2] + (3,), np.float32)
+        for i in range(width):
+            nxt = dilate(grown, N4 if i % 2 == 0 else N8)
+            step = nxt & ~grown
+            mean = _neighbour_mean(src, grown)   # colour propagates outwards from the body
+            src[step, :3] = mean[step]
+            base[step] = mean[step]
+            grown = nxt
+        ring = grown & ~mask
     elif mode == "inner":
-        ring = mask & ~erode(mask, N4)
+        core = mask
+        for i in range(width):
+            core = erode(core, N4 if i % 2 == 0 else N8)
+        ring = mask & ~core
         base = img[..., :3]
     else:
         raise ValueError(mode)
@@ -229,7 +241,7 @@ def add_outline(img: np.ndarray, mode: str, color: str, palette: Palette | None,
 
 def pixelize(hi: np.ndarray, s: int, *, palette: Palette | None, method: str = "mode",
              alpha_threshold: float = 0.5, outline: str = "outer", outline_color: str = "auto",
-             orphans: int = 1, do_despeckle: bool = True) -> np.ndarray:
+             orphans: int = 1, do_despeckle: bool = True, outline_width: int = 1) -> np.ndarray:
     """Full colour pass. Returns (H/s, W/s, 4) with binary alpha."""
     if method == "mode":
         if palette is None:
@@ -256,7 +268,7 @@ def pixelize(hi: np.ndarray, s: int, *, palette: Palette | None, method: str = "
         low[m, :3] = palette.snap(low[m, :3])
     if do_despeckle:
         low = despeckle(low)
-    low = add_outline(low, outline, outline_color, palette)
+    low = add_outline(low, outline, outline_color, palette, width=outline_width)
     return low
 
 
@@ -372,7 +384,8 @@ def process_frame(hi: np.ndarray, s: int, settings, palette: Palette | None,
         return smooth(hi, s)
     return pixelize(hi, s, palette=palette, method=settings.downscale, alpha_threshold=settings.alpha_threshold,
                     outline=settings.outline, outline_color=settings.outline_color,
-                    orphans=settings.remove_orphans, do_despeckle=settings.despeckle)
+                    orphans=settings.remove_orphans, do_despeckle=settings.despeckle,
+                    outline_width=settings.outline_width)
 
 
 def process_normals(hi_normal: np.ndarray, s: int, color_result: np.ndarray, settings) -> np.ndarray:

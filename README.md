@@ -37,7 +37,7 @@ sprite sheet + normal map + animasyon klipleri olarak **Unity'ye otomatik aktar�
   - `average` / `nearest` alternatifleri.
 - **Palet:** karakter için tek ortak palet — `auto` (OKLab k-means, tüm animasyonlardan) veya `.hex` / `.gpl` / `.png` dosyası.
 - **Temizlik:** tek piksellik adacıkları silme, iğne deliği doldurma, benek (despeckle) temizliği.
-- **Outline:** dış/iç, `auto` (komşu rengin koyusu, palete oturtulmuş) veya sabit renk.
+- **Outline:** dış/iç, 1–4 piksel kalınlık (`outline_width`), `auto` (komşu rengin koyusu, palete oturtulmuş) veya sabit renk.
 - **Normal map:** kamera uzayı normalleri ayrı pass olarak render edilir → Unity URP 2D ışıkları için `_n.png` (Dead Cells'teki dinamik ışık hissi).
 - **Animasyon olayları:** Blender aksiyonundaki **pose marker**'lar (örn. Attack'ta `hit`) Unity'de `AnimationEvent` olur → `BoneToPixEventReceiver` ile yakalanır.
 - **GIF önizleme:** her klip için `build/previews/*.gif`.
@@ -140,8 +140,11 @@ style = "pixel"               # "smooth" = normal HD sprite, "toon" = çizim / �
 downscale = "mode"
 palette = "auto"              # veya "../palettes/sweetie16.hex"
 palette_size = 24
-outline = "outer"
+outline = "outer"             # none | outer | inner
+outline_width = 1             # 1-4 piksel kalınlık
 outline_color = "auto"
+alpha_threshold = 0.5         # kenar kesimi: düşük = dolgun silüet, yüksek = ince/keskin
+despeckle = true              # tek başına kalan benekleri temizle
 remove_orphans = 1
 normal_map = true
 

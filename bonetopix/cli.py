@@ -28,7 +28,8 @@ directions = [{ name = "right", yaw = -90 }]
 [pixel]
 palette = "auto"
 palette_size = 24
-outline = "outer"
+outline = "outer"               # none | outer | inner
+outline_width = 1               # 1-4 px
 
 [export]
 output_dir = "build"
