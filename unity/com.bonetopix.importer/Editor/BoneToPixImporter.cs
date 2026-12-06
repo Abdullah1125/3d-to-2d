@@ -35,6 +35,7 @@ namespace BoneToPix.Editor
             ti.textureCompression = TextureImporterCompression.Uncompressed;
             ti.wrapMode = TextureWrapMode.Clamp;
             ti.npotScale = TextureImporterNPOTScale.None;
+            ti.maxTextureSize = 8192; // Unity's default 2048 would shrink HD sheets (blurry + wrong slices)
             ti.alphaIsTransparency = !isNormal;
 
             if (isNormal)

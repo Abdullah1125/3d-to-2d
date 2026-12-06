@@ -75,7 +75,7 @@ class BTP_Settings(bpy.types.PropertyGroup):
     supersample: IntProperty(name="Supersample", default=8, min=1, max=16)
     elevation: FloatProperty(name="Elevation", default=0.0, min=-89.0, max=89.0)
     margin: IntProperty(name="Margin", default=2, min=0, max=64)
-    style: EnumProperty(name="Output", default="pixel",
+    style: EnumProperty(name="Output", default="pixel", update=lambda self, ctx: _style_changed(self),
                         items=[("pixel", "Pixel Art", "Crisp pixels, palette, outline"),
                                ("smooth", "Smooth (HD)", "Regular 2D sprite: soft edges, full colour. "
                                                          "Use a higher Pixels/meter, e.g. 100-200"),
@@ -104,6 +104,17 @@ class BTP_Settings(bpy.types.PropertyGroup):
     anim_index: IntProperty()
     directions: CollectionProperty(type=BTP_Dir)
     dir_index: IntProperty()
+
+
+def _style_changed(s) -> None:
+    """Smooth/toon need many pixels per meter, pixel art few: switch to a sensible value."""
+    if s.style in ("smooth", "toon") and s.pixels_per_unit < 64:
+        s.pixels_per_unit = 128.0
+        if s.supersample > 4:
+            s.supersample = 3
+    elif s.style == "pixel" and s.pixels_per_unit > 64:
+        s.pixels_per_unit = 32.0
+        s.supersample = 8
 
 
 def _hex(c) -> str:

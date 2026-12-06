@@ -61,6 +61,7 @@ namespace BoneToPix.Editor
             }
 
             go.AddComponent<BoneToPixEventReceiver>();
+            go.AddComponent<BoneToPixBlobShadow>();
 
             var controller = FindType("PlayerController2D");
             if (controller != null) go.AddComponent(controller);
