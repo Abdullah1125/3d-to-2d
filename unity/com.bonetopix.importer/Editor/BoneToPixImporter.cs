@@ -274,10 +274,51 @@ namespace BoneToPix.Editor
                 }
                 st.motion = clip; // artist-made transitions/parameters are left untouched
             }
+            RemoveStaleStates(path, sm, clips, existing);
             if (sm.defaultState == null)
                 sm.defaultState = existing.FirstOrDefault(s => s.name.ToLowerInvariant().Contains("idle")) ?? existing.FirstOrDefault();
             AddLocomotion(ctrl, sm, existing);
             EditorUtility.SetDirty(ctrl);
+        }
+
+        /// <summary>
+        /// Drop states left over from an earlier bake (e.g. "idle_right" after re-baking as 4 directions
+        /// "idle_e"): their sheets were deleted, so they would show no sprite. Only states whose clip
+        /// lives in this character's Animations folder (or is missing) are touched; the .anim files of
+        /// removed states are deleted too.
+        /// </summary>
+        static void RemoveStaleStates(string controllerPath, AnimatorStateMachine sm, List<AnimationClip> current,
+                                      List<AnimatorState> existing)
+        {
+            var animDir = System.IO.Path.GetDirectoryName(controllerPath).Replace('\\', '/') + "/Animations/";
+            var live = new HashSet<AnimationClip>(current);
+            foreach (var st in existing.ToList())
+            {
+                var clip = st.motion as AnimationClip;
+                bool ours = clip != null && AssetDatabase.GetAssetPath(clip).StartsWith(animDir);
+                if (!ours || live.Contains(clip)) continue; // artist-made states are never touched
+                if (sm.defaultState == st) sm.defaultState = null;
+                foreach (var other in existing)
+                    foreach (var t in other.transitions.Where(t => t.destinationState == st).ToList())
+                        other.RemoveTransition(t);
+                sm.RemoveState(st);
+                existing.Remove(st);
+                if (ours && !AnyControllerUses(clip, controllerPath))
+                    AssetDatabase.DeleteAsset(AssetDatabase.GetAssetPath(clip));
+                Debug.Log($"BoneToPix: removed old state '{st.name}' (not in the latest bake).");
+            }
+        }
+
+        static bool AnyControllerUses(AnimationClip clip, string exceptPath)
+        {
+            foreach (var guid in AssetDatabase.FindAssets("t:AnimatorController"))
+            {
+                var p = AssetDatabase.GUIDToAssetPath(guid);
+                if (p == exceptPath) continue;
+                var c = AssetDatabase.LoadAssetAtPath<AnimatorController>(p);
+                if (c != null && c.animationClips.Contains(clip)) return true;
+            }
+            return false;
         }
 
         public const string SpeedParam = "Speed";

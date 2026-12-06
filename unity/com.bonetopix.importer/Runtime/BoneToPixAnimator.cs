@@ -173,6 +173,7 @@ namespace BoneToPix
             var name = Resolve(animationOrCategory);
             if (name == null) return false;
             if (facing.sqrMagnitude > 1e-6f) Facing = facing.normalized;
+            lastRequest = animationOrCategory;
 
             // Keep BoneToPix's optional idle<->run transitions (driven by "Speed") from fighting us.
             if (hasSpeedParam) animator.SetFloat(SpeedHash, IsCategory(name, "move") ? 1f : 0f);
@@ -200,6 +201,7 @@ namespace BoneToPix
         }
 
         bool checkedState;
+        string lastRequest;
         readonly HashSet<int> warned = new HashSet<int>();
 
         void LateUpdate()
@@ -209,10 +211,18 @@ namespace BoneToPix
             var info = animator.GetCurrentAnimatorStateInfo(0);
             if (info.shortNameHash != current.hash) return; // not entered yet
             checkedState = true;
-            if (sr.sprite == null && warned.Add(current.hash))
-                Debug.LogWarning($"BoneToPix: clip '{current.state}' shows no sprite (texture not sliced or sprites missing). " +
-                                 "Select its .png in the Project window: Sprite Mode must be Multiple with frames. " +
-                                 "Try Tools > BoneToPix > Rebuild All Imported Characters.", this);
+            if (sr.sprite != null) return;
+            if (warned.Add(current.hash))
+                Debug.LogWarning($"BoneToPix: clip '{current.state}' shows no sprite (left over from an older bake, or its " +
+                                 "texture is not sliced) - skipping it. Fix: Tools > BoneToPix > Rebuild All Imported Characters.", this);
+            // never leave the character invisible: forget this clip and pick the next best direction
+            if (byAnim.TryGetValue(current.animation, out var list))
+            {
+                list.RemoveAll(e => e.hash == current.hash);
+                if (list.Count == 0) byAnim.Remove(current.animation);
+            }
+            current = null;
+            if (lastRequest != null) Play(lastRequest, Facing, restart: true);
         }
 
         /// <summary>Non-looping animation (e.g. attack) has reached its end.</summary>
