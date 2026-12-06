@@ -98,8 +98,9 @@ namespace BoneToPix.Editor
             else go.AddComponent<CapsuleCollider2D>();
 
             go.AddComponent<BoneToPixEventReceiver>();
-            var shadow = go.AddComponent<BoneToPixBlobShadow>();
-            if (topDown) shadow.findGround = false; // no floor collider below: keep the shadow at the feet
+            // top-down: silhouette shadow cast on the ground; side view: soft blob on the floor
+            if (topDown) go.AddComponent<BoneToPixSpriteShadow>();
+            else go.AddComponent<BoneToPixBlobShadow>();
 
             var controllerName = topDown ? "TopDownController2D" : "PlayerController2D";
             var controller = FindType(controllerName);
